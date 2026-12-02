@@ -236,6 +236,37 @@ final class BujoStore {
         showToast("已迁移到\(tg.label)")
     }
 
+    /// 撤销迁移：如果目标列表里还有对应的未动过条目，一并移除，避免误点 X → > → 空 在目标页留下重复项
+    func unmigrate(_ ref: ListRef, _ id: String) {
+        guard let it = items(ref).first(where: { $0.id == id }) else { return }
+        if let tg = ref.migrateTarget {
+            let targetItems = items(tg.ref)
+            if let idx = targetItems.lastIndex(where: {
+                $0.t == it.t && $0.x == it.x && $0.state == "open" && ($0.st ?? false) == false
+            }) {
+                deleteItem(tg.ref, targetItems[idx].id)
+            }
+        }
+        editItem(ref, id) { $0.s = "open" }
+    }
+
+    /// 周视图 overview 第二栏：open → X 完成 → > 迁移到下周 → open（撤销迁移）
+    func toggleOverviewDone(_ ref: ListRef, _ id: String) {
+        guard let it = items(ref).first(where: { $0.id == id }) else { return }
+        switch it.state {
+        case "done":
+            if ref.migrateTarget != nil {
+                migrate(ref, id)
+            } else {
+                editItem(ref, id) { $0.s = "migrated" }
+            }
+        case "migrated":
+            unmigrate(ref, id)
+        default:
+            editItem(ref, id) { $0.s = "done" }
+        }
+    }
+
     func migrateAll(_ refs: [ListRef]) {
         var n = 0
         for ref in refs {

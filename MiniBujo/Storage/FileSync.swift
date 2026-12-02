@@ -328,7 +328,7 @@ final class FileSync {
         guard isLinked else {
             return (store?.doc.updatedAt ?? 0 > 0 ? "未关联 iCloud 文件夹 · 暂存在本机" : "暂存在本机", store?.doc.updatedAt ?? 0 > 0)
         }
-        let name = "☁︎ \(folderName ?? "")/\(Self.fileName)"
+        let name = "\(folderName ?? "")/\(Self.fileName)"
         switch phase {
         case .idle: return (name, false)
         case .saving: return ("\(name) · 保存中…", false)

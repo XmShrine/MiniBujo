@@ -131,16 +131,20 @@ struct RootView: View {
         ScrollView {
             LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                 Banner()
+                    .padding(.horizontal, 16)
                 Section {
                     NavBar()
-                    Spread().padding(.horizontal, 4)
+                        .padding(.horizontal, 16)
+                    Spread()
+                        .padding(.horizontal, 20)
                 } header: {
                     TabStickers(vertical: false)
+                        .padding(.horizontal, 16)
                         .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
                         .background(C.desk)
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 48)
         }
         .scrollDismissesKeyboard(.interactively)
@@ -217,9 +221,15 @@ struct TopBar: View {
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 }
                 let st = sync.statusText
-                Text(st.text).font(.ui(layout.narrow ? 11.5 : 12.5))
-                    .foregroundStyle(st.warn ? C.red : C.ink2)
-                    .lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 4) {
+                    if sync.isLinked && !sync.needsRelink {
+                        Image(systemName: "icloud")
+                    }
+                    Text(st.text)
+                }
+                .font(.ui(layout.narrow ? 11.5 : 12.5))
+                .foregroundStyle(st.warn ? C.red : C.ink2)
+                .lineLimit(1).truncationMode(.middle)
             }
         }
         .padding(.horizontal, layout.narrow ? 16 : 20)

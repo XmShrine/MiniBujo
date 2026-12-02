@@ -231,7 +231,13 @@ private struct DataSettings: View {
             Text("\(store.doc.days.values.filter { !$0.isEmpty }.count) 天 · \(store.doc.weeks.count) 周 · \(store.doc.cols.count) 个跟踪页")
                 .font(.ui(12)).foregroundStyle(C.ink3)
             let st = sync.statusText
-            Text(st.text).font(.ui(12.5)).foregroundStyle(st.warn ? C.red : C.ink2)
+            HStack(spacing: 4) {
+                if sync.isLinked && !sync.needsRelink {
+                    Image(systemName: "icloud")
+                }
+                Text(st.text)
+            }
+            .font(.ui(12.5)).foregroundStyle(st.warn ? C.red : C.ink2)
             HStack(spacing: 6) {
                 Button(sync.isLinked ? "更换 iCloud 文件夹…" : "关联 iCloud 文件夹…") { files.importing = .folder }
                     .buttonStyle(.pill(sync.isLinked ? .normal : .primary))

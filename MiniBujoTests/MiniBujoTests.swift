@@ -131,6 +131,40 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(store.doc.weeks["2026-11-23"]?.serious.first?.t, "event")
         XCTAssertEqual(store.doc.weeks["2026-11-23"]?.habits.map(\.name), ["运动"])
     }
+
+    @MainActor
+    func testToggleOverviewDoneMigratesAndUndoesCleanly() throws {
+        let store = BujoStore(doc: Doc())
+        let thisWeek: ListRef = .wk("2026-11-23", "serious")
+        let nextWeek: ListRef = .wk("2026-11-30", "serious")
+        store.addItem(thisWeek, "马原征文")
+        let id = try XCTUnwrap(store.items(thisWeek).first?.id)
+
+        // open -> done (X): 不迁移
+        store.toggleOverviewDone(thisWeek, id)
+        XCTAssertEqual(store.items(thisWeek).first?.s, "done")
+        XCTAssertTrue(store.items(nextWeek).isEmpty)
+
+        // done -> migrated (>): 真正复制到下周
+        store.toggleOverviewDone(thisWeek, id)
+        XCTAssertEqual(store.items(thisWeek).first?.s, "migrated")
+        XCTAssertEqual(store.items(nextWeek).map(\.x), ["马原征文"])
+        XCTAssertEqual(store.items(nextWeek).first?.s, "open")
+
+        // migrated -> open: 撤销未动过的迁移副本，不留下重复项
+        store.toggleOverviewDone(thisWeek, id)
+        XCTAssertEqual(store.items(thisWeek).first?.s, "open")
+        XCTAssertTrue(store.items(nextWeek).isEmpty)
+
+        // 再次迁移，如果下周已经开始做了，撤销时不应删掉下周进度
+        store.toggleOverviewDone(thisWeek, id) // done
+        store.toggleOverviewDone(thisWeek, id) // migrated
+        let copiedID = try XCTUnwrap(store.items(nextWeek).first?.id)
+        store.editItem(nextWeek, copiedID) { $0.st = true }
+        store.toggleOverviewDone(thisWeek, id) // open
+        XCTAssertEqual(store.items(thisWeek).first?.s, "open")
+        XCTAssertEqual(store.items(nextWeek).count, 1)
+    }
 }
 
 final class ReminderTests: XCTestCase {

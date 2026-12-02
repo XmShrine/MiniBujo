@@ -100,7 +100,7 @@ struct BulletList: View {
             store.editItem(ref, it.id) { $0.st = !($0.st ?? false) }
         }
         cell(it.state == "done" ? "X" : it.state == "migrated" ? ">" : "", help: "X 完成 / > 移到下周") {
-            store.editItem(ref, it.id) { $0.s = $0.state == "done" ? "migrated" : $0.state == "migrated" ? "open" : "done" }
+            store.toggleOverviewDone(ref, it.id)
         }
     }
 
