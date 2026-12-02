@@ -138,6 +138,39 @@ enum IOSInstallerCore {
             "build"
         ]
     }
+
+    /// 仅用于 iOS 安装器解压出的临时源码目录：移除仅 macOS 使用的 Sparkle 远程依赖，
+    /// 避免 xcodebuild 在 Resolve Package Graph 阶段联网拉取 Sparkle 二进制包而卡住。
+    static func stripMacOnlyPackageDependencies(in sourceRoot: URL) throws {
+        let fm = FileManager.default
+        let pkgManifest = sourceRoot.appendingPathComponent("Packages/MiniBujoUpdates/Package.swift")
+        if fm.fileExists(atPath: pkgManifest.path) {
+            let iosOnlyManifest = """
+            // swift-tools-version: 5.9
+            import PackageDescription
+
+            let package = Package(
+                name: "MiniBujoUpdates",
+                platforms: [.macOS(.v14), .iOS(.v17)],
+                products: [.library(name: "MiniBujoUpdates", targets: ["MiniBujoUpdates"])],
+                targets: [
+                    .target(name: "MiniBujoUpdates")
+                ]
+            )
+            """
+            try iosOnlyManifest.write(to: pkgManifest, atomically: true, encoding: .utf8)
+        }
+        let resolvedPaths = [
+            "MiniBujo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+            "Packages/MiniBujoUpdates/Package.resolved"
+        ]
+        for rel in resolvedPaths {
+            let url = sourceRoot.appendingPathComponent(rel)
+            if fm.fileExists(atPath: url.path) {
+                try? fm.removeItem(at: url)
+            }
+        }
+    }
 }
 
 // MARK: - 后台执行器
@@ -241,6 +274,7 @@ final class IOSInstaller {
                 let projectFile = projectDir.appendingPathComponent("MiniBujo.xcodeproj").path
                 let cacheBase = Self.cacheDirectory()
                 let derivedData = cacheBase.appendingPathComponent("DerivedData", isDirectory: true).path
+                try? FileManager.default.removeItem(atPath: "\(derivedData)/SourcePackages")
 
                 state = .running("正在用本机 Xcode 编译并签名（首次约 1 分钟）…")
                 appendLog("▶ xcodebuild (\(cleanTeam) / \(cleanBundle))")
@@ -332,6 +366,7 @@ final class IOSInstaller {
         guard fm.fileExists(atPath: srcRoot.appendingPathComponent("MiniBujo.xcodeproj").path) else {
             throw InstallError.message("源码包中未找到 MiniBujo.xcodeproj")
         }
+        try IOSInstallerCore.stripMacOnlyPackageDependencies(in: srcRoot)
         return srcRoot
     }
 
@@ -418,13 +453,46 @@ final class IOSInstaller {
         return ProcResult(code: p.terminationStatus, output: String(decoding: data, as: UTF8.self))
     }
 
+    private final class ProcessBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var cancelled = false
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        func attach(_ p: Process) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if cancelled { return false }
+            process = p
+            return true
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let p = process
+            lock.unlock()
+            if let p, p.isRunning { p.terminate() }
+        }
+    }
+
     private func runProcess(_ launchPath: String, _ args: [String], onChunk: (@Sendable (String) -> Void)? = nil) async throws -> ProcResult {
-        try await withTaskCancellationHandler {
+        let box = ProcessBox()
+        return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
                 DispatchQueue.global(qos: .userInitiated).async {
                     let p = Process()
                     p.executableURL = URL(fileURLWithPath: launchPath)
                     p.arguments = args
+                    guard box.attach(p) else {
+                        cont.resume(throwing: CancellationError())
+                        return
+                    }
                     let pipe = Pipe()
                     p.standardOutput = pipe
                     p.standardError = pipe
@@ -445,14 +513,20 @@ final class IOSInstaller {
                             lock.lock(); collected.append(tail); lock.unlock()
                             if let onChunk { onChunk(String(decoding: tail, as: UTF8.self)) }
                         }
-                        cont.resume(returning: ProcResult(code: p.terminationStatus, output: String(decoding: collected, as: UTF8.self)))
+                        if box.isCancelled {
+                            cont.resume(throwing: CancellationError())
+                        } else {
+                            cont.resume(returning: ProcResult(code: p.terminationStatus, output: String(decoding: collected, as: UTF8.self)))
+                        }
                     } catch {
                         pipe.fileHandleForReading.readabilityHandler = nil
                         cont.resume(throwing: error)
                     }
                 }
             }
-        } onCancel: {}
+        } onCancel: {
+            box.cancel()
+        }
     }
 }
 

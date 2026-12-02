@@ -388,5 +388,32 @@ final class IOSInstallerTests: XCTestCase {
         XCTAssertTrue(msg.contains("3 个自签 App"))
         XCTAssertTrue(msg.contains("专属 Bundle ID"))
     }
+
+    func testStripMacOnlyPackageDependenciesRemovesSparkleAndResolvedFiles() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("minibujo-ios-strip-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let pkgDir = tmp.appendingPathComponent("Packages/MiniBujoUpdates", isDirectory: true)
+        let spmDir = tmp.appendingPathComponent("MiniBujo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm", isDirectory: true)
+        try fm.createDirectory(at: pkgDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: spmDir, withIntermediateDirectories: true)
+
+        let manifest = pkgDir.appendingPathComponent("Package.swift")
+        try "dependencies: [.package(url: \"https://github.com/sparkle-project/Sparkle\", exact: \"2.10.1\")]"
+            .write(to: manifest, atomically: true, encoding: .utf8)
+        let projResolved = spmDir.appendingPathComponent("Package.resolved")
+        let pkgResolved = pkgDir.appendingPathComponent("Package.resolved")
+        try "{}".write(to: projResolved, atomically: true, encoding: .utf8)
+        try "{}".write(to: pkgResolved, atomically: true, encoding: .utf8)
+
+        try IOSInstallerCore.stripMacOnlyPackageDependencies(in: tmp)
+
+        let updated = try String(contentsOf: manifest, encoding: .utf8)
+        XCTAssertFalse(updated.contains("Sparkle"))
+        XCTAssertTrue(updated.contains(".target(name: \"MiniBujoUpdates\")"))
+        XCTAssertFalse(fm.fileExists(atPath: projResolved.path))
+        XCTAssertFalse(fm.fileExists(atPath: pkgResolved.path))
+    }
 }
 #endif
