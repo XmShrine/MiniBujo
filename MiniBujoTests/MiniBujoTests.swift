@@ -310,6 +310,141 @@ final class AppearanceTests: XCTestCase {
         XCTAssertEqual(store.navTitle, BujoStore.NavTitle(main: "November 2026", sub: nil))
     }
 
+    func testPageTurnModeFallback() {
+        XCTAssertEqual(PageTurnMode.allCases, [.sameView, .bookFlow])
+        XCTAssertEqual(PageTurnMode.from("bookFlow"), .bookFlow)
+        XCTAssertEqual(PageTurnMode.from("sameView"), .sameView)
+        XCTAssertEqual(PageTurnMode.from("unknown"), .sameView)
+        XCTAssertEqual(PageTurnMode.from(nil), .sameView)
+    }
+
+    @MainActor
+    func testSameViewDayPagingNarrowAndWide() {
+        let store = BujoStore(doc: Doc())
+        store.go(.day, "2026-11-09") // Monday
+
+        // Narrow: +1 / -1
+        store.nav(1, wide: false, mode: .sameView)
+        XCTAssertEqual(store.view, .day)
+        XCTAssertEqual(store.date, "2026-11-10")
+        XCTAssertEqual(store.navDirection, 1)
+
+        store.nav(-1, wide: false, mode: .sameView)
+        XCTAssertEqual(store.date, "2026-11-09")
+        XCTAssertEqual(store.navDirection, -1)
+
+        // Wide: +2 / -2
+        store.nav(1, wide: true, mode: .sameView)
+        XCTAssertEqual(store.view, .day)
+        XCTAssertEqual(store.date, "2026-11-11")
+        XCTAssertEqual(store.navDirection, 1)
+
+        store.nav(-1, wide: true, mode: .sameView)
+        XCTAssertEqual(store.date, "2026-11-09")
+        XCTAssertEqual(store.navDirection, -1)
+    }
+
+    @MainActor
+    func testBookFlowNarrowRoundTrip() {
+        let store = BujoStore(doc: Doc())
+        store.go(.week, "2026-11-09") // Monday of Week 46
+
+        // Week -> Habits -> Mon..Sun -> Next Week
+        store.nav(1, wide: false, mode: .bookFlow)
+        XCTAssertEqual(store.view, .habits)
+        XCTAssertEqual(store.date, "2026-11-09")
+
+        store.nav(1, wide: false, mode: .bookFlow)
+        XCTAssertEqual(store.view, .day)
+        XCTAssertEqual(store.date, "2026-11-09")
+
+        for day in 10...15 {
+            store.nav(1, wide: false, mode: .bookFlow)
+            XCTAssertEqual(store.view, .day)
+            XCTAssertEqual(store.date, "2026-11-\(day)")
+        }
+
+        store.nav(1, wide: false, mode: .bookFlow)
+        XCTAssertEqual(store.view, .week)
+        XCTAssertEqual(store.date, "2026-11-16")
+
+        // Reverse: Next Week -> Sun -> ... -> Mon -> Habits -> Week
+        store.nav(-1, wide: false, mode: .bookFlow)
+        XCTAssertEqual(store.view, .day)
+        XCTAssertEqual(store.date, "2026-11-15")
+
+        for day in stride(from: 14, through: 9, by: -1) {
+            store.nav(-1, wide: false, mode: .bookFlow)
+            XCTAssertEqual(store.view, .day)
+            XCTAssertEqual(store.date, "2026-11-\(Dates.pad(day))")
+        }
+
+        store.nav(-1, wide: false, mode: .bookFlow)
+        XCTAssertEqual(store.view, .habits)
+        XCTAssertEqual(store.date, "2026-11-09")
+
+        store.nav(-1, wide: false, mode: .bookFlow)
+        XCTAssertEqual(store.view, .week)
+        XCTAssertEqual(store.date, "2026-11-09")
+    }
+
+    @MainActor
+    func testBookFlowWideRoundTrip() {
+        let store = BujoStore(doc: Doc())
+        store.go(.week, "2026-11-09") // Monday
+
+        store.nav(1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .habits)
+        XCTAssertEqual(store.date, "2026-11-09")
+
+        // Mon/Tue -> Wed/Thu -> Fri/Sat -> Sun -> Next Week
+        store.nav(1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .day); XCTAssertEqual(store.date, "2026-11-09")
+        store.nav(1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .day); XCTAssertEqual(store.date, "2026-11-11")
+        store.nav(1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .day); XCTAssertEqual(store.date, "2026-11-13")
+        store.nav(1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .day); XCTAssertEqual(store.date, "2026-11-15")
+        store.nav(1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .week); XCTAssertEqual(store.date, "2026-11-16")
+
+        // Reverse from Next Week -> Sat/Sun (11-14) -> Thu/Fri (11-12) -> Tue/Wed (11-10) -> Mon/Tue (11-09) -> Habits -> Week
+        store.nav(-1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .day); XCTAssertEqual(store.date, "2026-11-14")
+        store.nav(-1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .day); XCTAssertEqual(store.date, "2026-11-12")
+        store.nav(-1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .day); XCTAssertEqual(store.date, "2026-11-10")
+        store.nav(-1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .day); XCTAssertEqual(store.date, "2026-11-09")
+        store.nav(-1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .habits); XCTAssertEqual(store.date, "2026-11-09")
+        store.nav(-1, wide: true, mode: .bookFlow)
+        XCTAssertEqual(store.view, .week); XCTAssertEqual(store.date, "2026-11-09")
+    }
+
+    @MainActor
+    func testColsAndIndexNav() {
+        var doc = Doc()
+        let c1 = Col(id: "c1", title: "One"), c2 = Col(id: "c2", title: "Two")
+        doc.cols = [c1, c2]
+        let store = BujoStore(doc: doc)
+        store.colID = "c1"
+        store.go(.cols)
+
+        XCTAssertFalse(store.canNav(dir: -1))
+        XCTAssertTrue(store.canNav(dir: 1))
+        store.nav(1)
+        XCTAssertEqual(store.colID, "c2")
+        XCTAssertTrue(store.canNav(dir: -1))
+        XCTAssertFalse(store.canNav(dir: 1))
+
+        store.go(.index)
+        XCTAssertFalse(store.canNav(dir: 1))
+        XCTAssertFalse(store.canNav(dir: -1))
+    }
+
     func testCalendarSlotsContainAllDaysWithLeadingBlanks() {
         // 2026-11-01 是周日（lead = 6），不能因前置空格与日期 ID 冲突而丢失 1~5 号
         let nov2026 = MonthLeft.calendarSlots(year: 2026, month: 11)

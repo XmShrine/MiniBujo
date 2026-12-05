@@ -112,12 +112,12 @@ struct BujoCommands: Commands {
 
     var body: some Commands {
         CommandMenu("翻页") {
-            Button("上一页") { store.nav(-1) }.keyboardShortcut("[", modifiers: .command)
-            Button("下一页") { store.nav(1) }.keyboardShortcut("]", modifiers: .command)
-            Button("今天") { store.nav(0) }.keyboardShortcut("t", modifiers: .command)
+            Button("上一页") { withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) { store.nav(-1) } }.keyboardShortcut("[", modifiers: .command)
+            Button("下一页") { withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) { store.nav(1) } }.keyboardShortcut("]", modifiers: .command)
+            Button("今天") { withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) { store.nav(0) } }.keyboardShortcut("t", modifiers: .command)
             Divider()
             ForEach(Array(Tab.allCases.enumerated()), id: \.1) { i, t in
-                Button("\(t.cn) · \(t.en)") { store.go(t) }
+                Button("\(t.cn) · \(t.en)") { withAnimation(.easeOut(duration: 0.18)) { store.go(t) } }
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
             }
         }

@@ -41,14 +41,22 @@ struct DayPage: View {
 
             HStack(spacing: 6) {
                 Button("未完成 → 明天") { store.migrateAll([.day(s, "main"), .day(s, "light")]) }
-                Button((o?.showTime ?? false) ? "收起时间轴" : "展开时间轴") { store.editDay(s) { $0.showTime.toggle() } }
-                Button("+ 卡片") { store.editDay(s) { $0.cards.append(Card()) } }
+                Button((o?.showTime ?? false) ? "收起时间轴" : "展开时间轴") {
+                    withAnimation(.easeInOut(duration: 0.2)) { store.editDay(s) { $0.showTime.toggle() } }
+                }
+                Button("+ 卡片") {
+                    withAnimation(.easeInOut(duration: 0.2)) { store.editDay(s) { $0.cards.append(Card()) } }
+                }
             }
             .buttonStyle(.pill)
             .padding(.top, 14)
 
-            if o?.showTime ?? false { Timeline(s: s) }
-            ForEach(o?.cards ?? []) { CardView(s: s, card: $0) }
+            if o?.showTime ?? false {
+                Timeline(s: s).transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            ForEach(o?.cards ?? []) {
+                CardView(s: s, card: $0).transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             SectionTitle("随手记 · notes")
             GrowingEditor(text: Binding(get: { store.doc.days[s]?.note ?? "" }, set: { v in store.editDay(s) { $0.note = v } }),

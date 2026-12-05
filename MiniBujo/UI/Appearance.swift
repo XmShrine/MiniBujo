@@ -16,6 +16,24 @@ enum AppearanceKeys {
     static let font = "appearance.font"
     static let textSize = "appearance.textSize"
     static let palette = "appearance.palette"
+    static let pageTurnMode = "appearance.pageTurnMode"
+}
+
+/// 翻页顺序：按当前视图独立翻页，或像纸质手帐一样按「周 → 打卡 → 周一…周日 → 下周」连翻
+enum PageTurnMode: String, CaseIterable, Identifiable {
+    case sameView
+    case bookFlow
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .sameView: "按当前视图"
+        case .bookFlow: "手帐连翻"
+        }
+    }
+
+    static func from(_ raw: String?) -> PageTurnMode { PageTurnMode(rawValue: raw ?? "") ?? .sameView }
+    static var current: PageTurnMode { from(UserDefaults.standard.string(forKey: AppearanceKeys.pageTurnMode)) }
 }
 
 /// 笔记本形态：纸面长什么样
@@ -172,6 +190,7 @@ struct AppearanceSettingsView: View {
     @AppStorage(AppearanceKeys.font) private var fontRaw = DisplayFont.handwriting.rawValue
     @AppStorage(AppearanceKeys.textSize) private var textSizeRaw = DisplayTextSize.standard.rawValue
     @AppStorage(AppearanceKeys.palette) private var paletteRaw = PaperPalette.classic.rawValue
+    @AppStorage(AppearanceKeys.pageTurnMode) private var pageTurnModeRaw = PageTurnMode.sameView.rawValue
     @Environment(\.dismiss) private var dismiss
 
     private var appearanceID: String {
@@ -222,11 +241,22 @@ struct AppearanceSettingsView: View {
             }
 
             Section {
+                Picker("翻页顺序", selection: $pageTurnModeRaw) {
+                    ForEach(PageTurnMode.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+            } header: {
+                Text("翻页")
+            } footer: {
+                Text("支持在页面上左右滑动翻页。选择「手帐连翻」时，会按 周 → 打卡 → 周一到周日 → 下一周 的顺序连着翻。")
+            }
+
+            Section {
                 Button("恢复默认显示") {
                     paperFormRaw = PaperForm.dots.rawValue
                     fontRaw = DisplayFont.handwriting.rawValue
                     textSizeRaw = DisplayTextSize.standard.rawValue
                     paletteRaw = PaperPalette.classic.rawValue
+                    pageTurnModeRaw = PageTurnMode.sameView.rawValue
                 }
             }
         }

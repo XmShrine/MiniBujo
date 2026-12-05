@@ -1,5 +1,41 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#endif
+
+func pageTurnAnimation(reduceMotion: Bool) -> Animation {
+    reduceMotion ? .easeOut(duration: 0.16) : .spring(response: 0.30, dampingFraction: 0.88)
+}
+
+private struct PageSlideModifier: ViewModifier {
+    let offsetX: CGFloat
+    let opacity: Double
+    func body(content: Content) -> some View {
+        content.offset(x: offsetX).opacity(opacity)
+    }
+}
+
+private extension AnyTransition {
+    static func pageTurn(direction: Int, reduceMotion: Bool) -> AnyTransition {
+        if reduceMotion || direction == 0 {
+            return .opacity
+        }
+        let dist: CGFloat = 48
+        let enterX: CGFloat = direction > 0 ? dist : -dist
+        let exitX: CGFloat = direction > 0 ? -dist : dist
+        return .asymmetric(
+            insertion: .modifier(
+                active: PageSlideModifier(offsetX: enterX, opacity: 0),
+                identity: PageSlideModifier(offsetX: 0, opacity: 1)
+            ),
+            removal: .modifier(
+                active: PageSlideModifier(offsetX: exitX, opacity: 0),
+                identity: PageSlideModifier(offsetX: 0, opacity: 1)
+            )
+        )
+    }
+}
 
 /// 版面宽度：wide = 两页摊开（iPad 横屏 / Mac），narrow = 手机竖屏
 struct LayoutInfo {
@@ -53,6 +89,8 @@ struct RootView: View {
             }
             .id(appearanceID)
             .environment(\.layout, layout)
+            .onAppear { store.isWide = layout.wide }
+            .onChange(of: layout.wide) { _, w in store.isWide = w }
         }
         .background(C.desk.ignoresSafeArea())
         // 用户把系统字体开到最大（无障碍级）时，菜单、日期选择器等系统控件会跟着放大，
@@ -60,7 +98,9 @@ struct RootView: View {
         // accessibility1 以内；想让字更大 / 更小，用「显示」设置里 App 自己的字号。
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .environment(files)
-        .overlay(alignment: .bottom) { toast }
+        .overlay(alignment: .bottom) {
+            toast.animation(.easeOut(duration: 0.2), value: store.toast)
+        }
         .sheet(isPresented: Binding(get: { files.showingAppearance }, set: { files.showingAppearance = $0 })) {
             NavigationStack { AppearanceSettingsView() }
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -262,6 +302,7 @@ struct Banner: View {
 struct NavBar: View {
     @Environment(BujoStore.self) private var store
     @Environment(\.layout) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let title = store.navTitle {
@@ -277,7 +318,9 @@ struct NavBar: View {
                 }
                 .frame(maxWidth: .infinity)
                 arrow("›", 1)
-                Button("今天") { store.nav(0) }.buttonStyle(.pill)
+                Button("今天") {
+                    withAnimation(pageTurnAnimation(reduceMotion: reduceMotion)) { store.nav(0) }
+                }.buttonStyle(.pill)
             }
             .padding(.horizontal, 4)
             .padding(.bottom, 10)
@@ -288,7 +331,9 @@ struct NavBar: View {
     }
 
     private func arrow(_ s: String, _ dir: Int) -> some View {
-        Button { store.nav(dir) } label: {
+        Button {
+            withAnimation(pageTurnAnimation(reduceMotion: reduceMotion)) { store.nav(dir) }
+        } label: {
             Text(s).font(.ui(18)).foregroundStyle(C.ink)
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(C.paper))
@@ -303,21 +348,27 @@ struct NavBar: View {
 /// 书页边上的彩色贴纸标签
 struct TabStickers: View {
     @Environment(BujoStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let vertical: Bool
 
     var body: some View {
-        if vertical {
-            VStack(alignment: .leading, spacing: 8) { ForEach(Tab.allCases) { sticker($0) } }
-        } else {
-            HStack(spacing: 6) { ForEach(Tab.allCases) { sticker($0) } }
-                .padding(.vertical, 2)
-                .frame(maxWidth: .infinity)
+        Group {
+            if vertical {
+                VStack(alignment: .leading, spacing: 8) { ForEach(Tab.allCases) { sticker($0) } }
+            } else {
+                HStack(spacing: 6) { ForEach(Tab.allCases) { sticker($0) } }
+                    .padding(.vertical, 2)
+                    .frame(maxWidth: .infinity)
+            }
         }
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: store.view)
     }
 
     private func sticker(_ t: Tab) -> some View {
         let on = store.view == t, c = C.tab(t)
-        return Button { store.go(t) } label: {
+        return Button {
+            withAnimation(pageTurnAnimation(reduceMotion: reduceMotion)) { store.go(t) }
+        } label: {
             HStack(spacing: 6) {
                 Text(t.cn).font(.ui(14, .bold)).foregroundStyle(on ? .white : C.ink)
                     .lineLimit(1).minimumScaleFactor(0.7).allowsTightening(true)
@@ -350,36 +401,87 @@ struct TabStickers: View {
 struct Spread: View {
     @Environment(BujoStore.self) private var store
     @Environment(\.layout) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragX: CGFloat = 0
+    @State private var dragLocked: Bool? = nil
 
     var body: some View {
-        let key = "\(store.view.rawValue)-\(store.date)"
-        Group {
-            if layout.wide {
-                HStack(alignment: .top, spacing: 0) {
-                    page(left: true).id("L" + key)
-                    page(left: false).id("R" + key)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                // Both sheets extend to the taller page, even when one has little content.
-                .background(DotPaper())
-                .overlay {
-                    Rectangle().fill(C.line).frame(width: 1)
-                        .allowsHitTesting(false)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    page(left: true).id("L" + key)
-                    if !(store.view == .day) {
-                        DashedLine().frame(height: 1)
-                        page(left: false).id("R" + key)
-                    }
-                }
-            }
+        let key = "\(store.view.rawValue)-\(store.view == .cols ? (store.currentCol?.id ?? "") : store.date)"
+        ZStack {
+            pages(key: key)
+                .id(key)
+                .transition(.pageTurn(direction: store.navDirection, reduceMotion: reduceMotion))
+                .offset(x: dragX)
         }
+        .background(DotPaper())
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .padding(layout.wide ? 6 : 4)
         .background(RoundedRectangle(cornerRadius: 12).fill(C.cover))
         .shadow(color: .black.opacity(0.3), radius: 18, y: 12)
+        .simultaneousGesture(swipeGesture)
+    }
+
+    @ViewBuilder private func pages(key: String) -> some View {
+        if layout.wide {
+            HStack(alignment: .top, spacing: 0) {
+                page(left: true).id("L" + key)
+                page(left: false).id("R" + key)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            // Both sheets extend to the taller page, even when one has little content.
+            .background(DotPaper())
+            .overlay {
+                Rectangle().fill(C.line).frame(width: 1)
+                    .allowsHitTesting(false)
+            }
+        } else {
+            VStack(spacing: 0) {
+                page(left: true).id("L" + key)
+                if !(store.view == .day) {
+                    DashedLine().frame(height: 1)
+                    page(left: false).id("R" + key)
+                }
+            }
+        }
+    }
+
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 20, coordinateSpace: .local)
+            .onChanged { v in
+                let tx = v.translation.width, ty = v.translation.height
+                if dragLocked == nil {
+                    guard abs(tx) > 16 || abs(ty) > 16 else { return }
+                    dragLocked = abs(tx) > abs(ty) * 1.5
+                }
+                guard dragLocked == true else { return }
+                let dir = tx < 0 ? 1 : -1
+                if store.canNav(dir: dir) {
+                    dragX = max(-72, min(72, tx * 0.35))
+                } else {
+                    dragX = max(-20, min(20, tx * 0.12))
+                }
+            }
+            .onEnded { v in
+                defer { dragLocked = nil }
+                guard dragLocked == true else { return }
+                let tx = v.translation.width
+                let dir = tx < 0 ? 1 : -1
+                let triggered = abs(tx) > 55 || abs(v.predictedEndTranslation.width) > 140
+                if triggered && store.canNav(dir: dir) {
+                    #if os(iOS)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    #endif
+                    dragX = 0
+                    withAnimation(pageTurnAnimation(reduceMotion: reduceMotion)) {
+                        store.nav(dir)
+                    }
+                } else {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        dragX = 0
+                    }
+                }
+            }
     }
 
     private func page(left: Bool) -> some View {

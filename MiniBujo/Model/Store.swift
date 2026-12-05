@@ -55,6 +55,10 @@ final class BujoStore {
     var confirm: ConfirmRequest?
     /// 每次修改都 +1，外部（存文件、排提醒）据此去抖
     var revision = 0
+    /// 翻页动画方向：+1 下一页，-1 上一页，0 切标签或跳到今天
+    var navDirection = 0
+    /// 当前是否宽屏双页（由 RootView 同步，供日视图 +2 步进与键盘快捷键使用）
+    @ObservationIgnored var isWide = false
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var weekTpl: [String: Week] = [:]
@@ -109,17 +113,118 @@ final class BujoStore {
     // MARK: - navigation
 
     func go(_ tab: Tab, _ d: String? = nil) {
+        navDirection = 0
         view = tab
         if let d { date = d }
     }
 
-    func nav(_ dir: Int) {
-        if dir == 0 { date = Dates.today(); return }
+    func canNav(dir: Int) -> Bool {
+        guard dir != 0 else { return true }
         switch view {
-        case .month: date = Dates.addMonths(date, dir)
-        case .week, .habits: date = Dates.addDays(date, 7 * dir)
-        case .pixels: date = "\(Dates.year(date) + dir)-01-01"
-        default: date = Dates.addDays(date, dir)
+        case .month, .week, .day, .habits, .pixels:
+            return true
+        case .cols:
+            guard doc.cols.count > 1, let cur = currentCol,
+                  let idx = doc.cols.firstIndex(where: { $0.id == cur.id }) else { return false }
+            let next = idx + (dir > 0 ? 1 : -1)
+            return next >= 0 && next < doc.cols.count
+        case .index:
+            return false
+        }
+    }
+
+    func nav(_ dir: Int, wide: Bool? = nil, mode: PageTurnMode? = nil) {
+        let isWide = wide ?? self.isWide
+        let turnMode = mode ?? PageTurnMode.current
+        if dir == 0 {
+            navDirection = 0
+            date = Dates.today()
+            return
+        }
+        let step = dir > 0 ? 1 : -1
+        if view == .cols {
+            guard doc.cols.count > 1, let cur = currentCol,
+                  let idx = doc.cols.firstIndex(where: { $0.id == cur.id }) else { return }
+            let next = idx + step
+            guard next >= 0 && next < doc.cols.count else { return }
+            navDirection = step
+            colID = doc.cols[next].id
+            return
+        }
+        if view == .index { return }
+
+        navDirection = step
+
+        if turnMode == .bookFlow {
+            let mon = Dates.mondayOf(date)
+            switch view {
+            case .week:
+                if step > 0 {
+                    view = .habits
+                    date = mon
+                } else {
+                    view = .day
+                    date = Dates.addDays(mon, isWide ? -2 : -1)
+                }
+                return
+            case .habits:
+                if step > 0 {
+                    view = .day
+                    date = mon
+                } else {
+                    view = .week
+                    date = mon
+                }
+                return
+            case .day:
+                let wd = Dates.wdIdx(date)
+                if step > 0 {
+                    if isWide {
+                        if wd >= 5 {
+                            view = .week
+                            date = Dates.addDays(mon, 7)
+                        } else {
+                            date = Dates.addDays(date, 2)
+                        }
+                    } else {
+                        if wd == 6 {
+                            view = .week
+                            date = Dates.addDays(mon, 7)
+                        } else {
+                            date = Dates.addDays(date, 1)
+                        }
+                    }
+                } else {
+                    if isWide {
+                        if wd == 0 {
+                            view = .habits
+                            date = mon
+                        } else if wd == 1 {
+                            date = mon
+                        } else {
+                            date = Dates.addDays(date, -2)
+                        }
+                    } else {
+                        if wd == 0 {
+                            view = .habits
+                            date = mon
+                        } else {
+                            date = Dates.addDays(date, -1)
+                        }
+                    }
+                }
+                return
+            default:
+                break
+            }
+        }
+
+        switch view {
+        case .month: date = Dates.addMonths(date, step)
+        case .week, .habits: date = Dates.addDays(date, 7 * step)
+        case .day: date = Dates.addDays(date, (isWide ? 2 : 1) * step)
+        case .pixels: date = "\(Dates.year(date) + step)-01-01"
+        default: break
         }
     }
 
