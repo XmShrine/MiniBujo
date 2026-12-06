@@ -331,3 +331,111 @@ struct GrowingEditor: View {
     private var editorTopInset: CGFloat { -8 }
     #endif
 }
+
+/// 轻量时间选择控件：
+/// iOS 上原生 compact DatePicker 会随系统 Dynamic Type 放大且忽略 .controlSize(.small)，
+/// 在窄屏表格里会撑爆并挤占周围控件。这里用 App 自己的字号渲染紧凑按钮，点击后弹出原生滚轮选择器；
+/// macOS 保留原生小号 DatePicker，兼顾键盘直接输入。
+struct TimePickerField: View {
+    @Binding var value: String
+    let title: String
+    var fallback: String = "00:00"
+    var clearable: Bool = true
+    var fillWidth: Bool = true
+
+    #if os(iOS)
+    @State private var showing = false
+    @State private var draft = Date()
+    #endif
+
+    var body: some View {
+        #if os(iOS)
+        Button {
+            draft = Dates.timeDate(from: value, fallback: fallback)
+            showing = true
+        } label: {
+            if value.isEmpty {
+                Text("—")
+                    .font(.ui(13))
+                    .foregroundStyle(C.ink3)
+                    .frame(maxWidth: fillWidth ? .infinity : nil, minHeight: 26, alignment: .leading)
+                    .contentShape(Rectangle())
+            } else {
+                Text(value)
+                    .font(.ui(13).monospacedDigit())
+                    .foregroundStyle(C.ink)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(C.line.opacity(0.28)))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(C.line, lineWidth: 1))
+                    .frame(maxWidth: fillWidth ? .infinity : nil, minHeight: 26, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(value.isEmpty ? "未设置" : value)
+        .sheet(isPresented: $showing) {
+            VStack(spacing: 0) {
+                HStack {
+                    if clearable && !value.isEmpty {
+                        Button("清除", role: .destructive) {
+                            value = ""
+                            showing = false
+                        }
+                    } else {
+                        Button("取消") { showing = false }
+                    }
+                    Spacer()
+                    Text(title).font(.ui(15, .semibold)).foregroundStyle(C.ink)
+                    Spacer()
+                    Button("完成") {
+                        value = Dates.hhmm(draft)
+                        showing = false
+                    }
+                    .fontWeight(.semibold)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
+
+                DatePicker("", selection: $draft, displayedComponents: .hourAndMinute)
+                    .datePickerStyle(.wheel)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .presentationDetents([.height(270)])
+            .presentationDragIndicator(.visible)
+        }
+        #else
+        if value.isEmpty && clearable {
+            Button { value = fallback } label: {
+                Text("—").font(.ui(13)).foregroundStyle(C.ink3)
+                    .frame(maxWidth: fillWidth ? .infinity : nil, minHeight: 28, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            HStack(spacing: 2) {
+                DatePicker("", selection: Binding(
+                    get: { Dates.timeDate(from: value, fallback: fallback) },
+                    set: { value = Dates.hhmm($0) }
+                ), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                if clearable {
+                    Button { value = "" } label: {
+                        Text("×").font(.ui(13)).foregroundStyle(C.ink3).frame(width: 18, height: 24).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("清除")
+                }
+            }
+        }
+        #endif
+    }
+}

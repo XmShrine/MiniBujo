@@ -60,6 +60,22 @@ enum Dates {
         return "\(pad(c.hour!)):\(pad(c.minute!))"
     }
 
+    static func hhmm(minutes: Int) -> String {
+        let clamped = ((minutes % 1440) + 1440) % 1440
+        return "\(pad(clamped / 60)):\(pad(clamped % 60))"
+    }
+
+    static func minutes(from hhmm: String) -> Int? {
+        let p = hhmm.split(separator: ":").compactMap { Int($0) }
+        guard p.count == 2, (0..<24).contains(p[0]), (0..<60).contains(p[1]) else { return nil }
+        return p[0] * 60 + p[1]
+    }
+
+    static func timeDate(from hhmm: String, fallback: String = "00:00") -> Date {
+        let mins = minutes(from: hhmm) ?? minutes(from: fallback) ?? 0
+        return cal.date(bySettingHour: mins / 60, minute: mins % 60, second: 0, of: Date()) ?? Date()
+    }
+
     static let WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     static let WD_CN = ["一", "二", "三", "四", "五", "六", "日"]
     static let WD_FULL = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]

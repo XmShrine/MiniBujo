@@ -155,33 +155,35 @@ private struct SleepTable: View {
             }
             .padding(.bottom, 2)
             ForEach(0..<7, id: \.self) { i in
-                VStack(spacing: 0) {
+                VStack(spacing: compact ? 5 : 0) {
                     HStack(spacing: 8) {
                         Text(Dates.WD[i]).font(.hand(17)).foregroundStyle(C.ink).lineLimit(1).minimumScaleFactor(0.6).allowsTightening(true).frame(width: 38, alignment: .leading)
-                        TimeCell(value: bind(\.bed, i), fallback: "23:00").frame(maxWidth: .infinity, alignment: .leading)
-                        TimeCell(value: bind(\.wake, i), fallback: "07:00").frame(maxWidth: .infinity, alignment: .leading)
+                        TimePickerField(value: bind(\.bed, i), title: "\(Dates.WD[i]) 入睡", fallback: "23:00")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        TimePickerField(value: bind(\.wake, i), title: "\(Dates.WD[i]) 起床", fallback: "07:00")
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if !compact {
                             weightCell(i)
                             heartRateCell(i)
                         }
                     }
-                    .frame(minHeight: 30)
+                    .frame(minHeight: 28)
                     if compact {
                         HStack(spacing: 8) {
                             Color.clear.frame(width: 38, height: 1)
                             HStack(spacing: 4) {
-                                Text("体重").foregroundStyle(C.ink3)
+                                Text("体重").foregroundStyle(C.ink3).fixedSize()
                                 weightCell(i)
-                            }.frame(maxWidth: .infinity)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
                             HStack(spacing: 4) {
                                 Text("静息心率").foregroundStyle(C.ink3).fixedSize()
                                 heartRateCell(i)
-                            }.frame(maxWidth: .infinity)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .font(.ui(11))
-                        .padding(.bottom, 5)
+                        .font(.ui(11.5))
                     }
                 }
+                .padding(.vertical, compact ? 6 : 2)
                 .overlay(alignment: .bottom) { Rectangle().fill(C.line).frame(height: 1) }
             }
         }
@@ -198,14 +200,15 @@ private struct SleepTable: View {
     }
 
     private func heartRateCell(_ i: Int) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 3) {
             TextField("—", text: bind(\.rhr, i))
                 .textFieldStyle(.plain).font(.ui(13)).foregroundStyle(C.ink)
                 .accessibilityLabel("\(Dates.WD[i]) 静息心率，每分钟心跳次数")
                 #if os(iOS)
                 .keyboardType(.numberPad)
                 #endif
-            Text("bpm").font(.ui(10)).foregroundStyle(C.ink3)
+                .frame(maxWidth: 44, alignment: .leading)
+            Text("bpm").font(.ui(10)).foregroundStyle(C.ink3).fixedSize()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -213,40 +216,6 @@ private struct SleepTable: View {
     private func bind(_ kp: WritableKeyPath<Sleep, [String]>, _ i: Int) -> Binding<String> {
         Binding(get: { store.peekWeek(mon).sleep[keyPath: kp][i] },
                 set: { v in store.editWeek(mon) { $0.sleep[keyPath: kp][i] = v } })
-    }
-}
-
-/// 网页版的 <input type=time>：空着显示「—」，点一下填默认时间，之后用时间选择器改
-private struct TimeCell: View {
-    @Binding var value: String
-    let fallback: String
-
-    var body: some View {
-        if value.isEmpty {
-            Button { value = fallback } label: {
-                Text("—").font(.ui(13)).foregroundStyle(C.ink3).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        } else {
-            HStack(spacing: 2) {
-                DatePicker("", selection: Binding(get: { date(from: value) }, set: { value = Dates.hhmm($0) }),
-                           displayedComponents: .hourAndMinute)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .fixedSize()
-                Button { value = "" } label: {
-                    Text("×").font(.ui(13)).foregroundStyle(C.ink3).frame(width: 18, height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("清除")
-            }
-        }
-    }
-
-    private func date(from s: String) -> Date {
-        let p = s.split(separator: ":").compactMap { Int($0) }
-        return Dates.cal.date(bySettingHour: p.first ?? 0, minute: p.count > 1 ? p[1] : 0, second: 0, of: Date()) ?? Date()
     }
 }
 

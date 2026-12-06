@@ -110,6 +110,20 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(Dates.daysInMonth(2028, 2), 29)
     }
 
+    func testTimeHelpersRoundTripAndFallback() {
+        XCTAssertEqual(Dates.hhmm(minutes: 0), "00:00")
+        XCTAssertEqual(Dates.hhmm(minutes: 21 * 60 + 5), "21:05")
+        XCTAssertEqual(Dates.hhmm(minutes: 24 * 60 + 30), "00:30")
+        XCTAssertEqual(Dates.minutes(from: "00:40"), 40)
+        XCTAssertEqual(Dates.minutes(from: "23:59"), 23 * 60 + 59)
+        XCTAssertNil(Dates.minutes(from: ""))
+        XCTAssertNil(Dates.minutes(from: "25:00"))
+        XCTAssertNil(Dates.minutes(from: "12:60"))
+        XCTAssertEqual(Dates.hhmm(Dates.timeDate(from: "07:45", fallback: "07:00")), "07:45")
+        XCTAssertEqual(Dates.hhmm(Dates.timeDate(from: "", fallback: "23:00")), "23:00")
+        XCTAssertEqual(Dates.hhmm(Dates.timeDate(from: "bad", fallback: "08:15")), "08:15")
+    }
+
     func testNewWeekCarriesOverOpenListItems() throws {
         let d = try XCTUnwrap(Doc.parse(Data(webJSON.utf8)))
         let w = d.newWeek("2026-11-16")

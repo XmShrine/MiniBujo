@@ -208,13 +208,18 @@ private struct ReminderSettings: View {
     }
 
     private func timePick(_ label: String, _ minutes: Binding<Int>) -> some View {
-        HStack(spacing: 4) {
-            Text(label).font(.ui(13)).foregroundStyle(C.ink2)
-            DatePicker("", selection: Binding(
-                get: { Dates.cal.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: Date())! },
-                set: { let c = Dates.cal.dateComponents([.hour, .minute], from: $0); minutes.wrappedValue = c.hour! * 60 + c.minute! }),
-                       displayedComponents: .hourAndMinute)
-                .labelsHidden().controlSize(.small).fixedSize()
+        HStack(spacing: 6) {
+            Text(label).font(.ui(13)).foregroundStyle(C.ink2).lineLimit(1).fixedSize()
+            TimePickerField(
+                value: Binding(
+                    get: { Dates.hhmm(minutes: minutes.wrappedValue) },
+                    set: { if let m = Dates.minutes(from: $0) { minutes.wrappedValue = m } }
+                ),
+                title: label,
+                fallback: Dates.hhmm(minutes: minutes.wrappedValue),
+                clearable: false,
+                fillWidth: false
+            )
         }
     }
 }
