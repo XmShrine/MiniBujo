@@ -612,12 +612,12 @@ struct IOSInstallerView: View {
                     .disabled(installer.isBusy)
                 TextField("专属 Bundle ID（固定后不丢数据）", text: $installer.bundleID)
                     .disabled(installer.isBusy)
-                Toggle("包含 iOS 桌面小组件（需要付费开发者账号）", isOn: $installer.includeWidgets)
+                Toggle("包含 iOS 桌面小组件（多占 1 个自签 App 名额）", isOn: $installer.includeWidgets)
                     .disabled(installer.isBusy)
             } header: {
                 Text("个人签名（只需设置一次，以后更新自动沿用）")
             } footer: {
-                Text("免费个人 Apple ID 只需在 Xcode 里登录过一次。小组件需要 App Groups 权限且会额外占一个签名位；免费账号或名额紧张时保持关闭，只安装本体即可正常使用。")
+                Text("免费个人 Apple ID 只需在 Xcode 里登录过一次。小组件扩展会额外占 1 个自签 App 名额；名额紧张时保持关闭，只安装本体即可正常使用。")
             }
 
             Section {

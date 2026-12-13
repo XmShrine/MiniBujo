@@ -82,6 +82,7 @@ struct TodayWidget: Widget {
         }
         .configurationDisplayName("今日手帐")
         .description("查看今天的待办与安排，支持在桌面直接打勾。")
+        .contentMarginsDisabled()
         .supportedFamilies([
             .systemSmall,
             .systemMedium,
@@ -151,7 +152,7 @@ private struct TodayWidgetView: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(12)
+        .padding(14)
         .containerBackground(for: .widget) { WidgetPaperBackground(theme: theme) }
     }
 
@@ -218,7 +219,8 @@ private struct TodayWidgetView: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(14)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .containerBackground(for: .widget) { WidgetPaperBackground(theme: theme) }
     }
 
@@ -272,7 +274,7 @@ private struct TodayWidgetView: View {
                     .lineLimit(2)
             }
         }
-        .padding(14)
+        .padding(16)
         .containerBackground(for: .widget) { WidgetPaperBackground(theme: theme) }
     }
 
@@ -334,24 +336,31 @@ private struct TodayWidgetView: View {
     }
 
     private func dateHeader(compact: Bool) -> some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: compact ? 4 : 6) {
             Text(monthDayTitle)
-                .font(theme.hand(compact ? 21 : 25))
+                .font(theme.hand(compact ? 20 : 25))
                 .foregroundStyle(theme.ink)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .allowsTightening(true)
+                .layoutPriority(1)
             Text("周\(WidgetDateUtil.wdCN[WidgetDateUtil.wdIdx(entry.dayKey)])")
                 .font(theme.ui(compact ? 11.5 : 13, .medium))
                 .foregroundStyle(theme.ink2)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             if let c = WidgetTheme.dotColor(day.dot) {
                 Circle().fill(c).frame(width: 8, height: 8)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 2)
             if let mc = WidgetTheme.moodColor(day.mood) {
                 Circle().fill(mc).frame(width: 9, height: 9)
             } else if totalTasks > 0 {
                 Text("\(doneTasks)/\(totalTasks)")
                     .font(theme.ui(11, .medium).monospacedDigit())
                     .foregroundStyle(theme.ink3)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
     }

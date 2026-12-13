@@ -10,6 +10,7 @@ struct HabitsWidget: Widget {
         }
         .configurationDisplayName("今日打卡与心情")
         .description("在桌面直接勾选今日习惯并记录心情。")
+        .contentMarginsDisabled()
         .supportedFamilies([.systemMedium, .accessoryCircular])
     }
 }
@@ -43,19 +44,26 @@ private struct HabitsWidgetView: View {
     }
 
     private var mediumView: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("habits")
-                    .font(theme.hand(22))
+                    .font(theme.hand(19))
                     .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .layoutPriority(1)
                 Text("周\(WidgetDateUtil.wdCN[wdIdx])")
-                    .font(theme.ui(12, .medium))
+                    .font(theme.ui(11.5, .medium))
                     .foregroundStyle(theme.ink2)
-                Spacer(minLength: 0)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 2)
                 if !habits.isEmpty {
                     Text("\(checkedCount)/\(habits.count)")
-                        .font(theme.ui(12, .semibold).monospacedDigit())
+                        .font(theme.ui(11.5, .semibold).monospacedDigit())
                         .foregroundStyle(theme.ink2)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
 
@@ -67,16 +75,16 @@ private struct HabitsWidgetView: View {
                 Spacer(minLength: 0)
             } else {
                 let shown = Array(habits.prefix(6))
-                let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-                LazyVGrid(columns: cols, alignment: .leading, spacing: 6) {
+                let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+                LazyVGrid(columns: cols, alignment: .leading, spacing: 5) {
                     ForEach(shown) { habit in
                         let mark = wdIdx < habit.marks.count ? habit.marks[wdIdx] : ""
                         Button(intent: CycleHabitIntent(mon: mon, habitID: habit.id, dayIdx: wdIdx)) {
                             HStack(spacing: 6) {
                                 Text(mark)
-                                    .font(theme.hand(15))
+                                    .font(theme.hand(14))
                                     .foregroundStyle(theme.ink)
-                                    .frame(width: 20, height: 20)
+                                    .frame(width: 18, height: 18)
                                     .background(RoundedRectangle(cornerRadius: 3).fill(mark.isEmpty ? .clear : WidgetTheme.yellow.opacity(0.24)))
                                     .overlay(RoundedRectangle(cornerRadius: 3).stroke(theme.ink, lineWidth: 1.4))
                                 Text(habit.name)
@@ -90,7 +98,7 @@ private struct HabitsWidgetView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 2)
             }
 
             Rectangle().fill(theme.line).frame(height: 1)
@@ -104,14 +112,14 @@ private struct HabitsWidgetView: View {
                     Button(intent: SetMoodIntent(day: entry.dayKey, mood: m)) {
                         Circle()
                             .fill(WidgetTheme.moodColor(m) ?? theme.ink3)
-                            .frame(width: 16, height: 16)
+                            .frame(width: 15, height: 15)
                             .opacity(on ? 1 : 0.35)
                             .overlay {
                                 if on {
-                                    Circle().stroke(theme.ink, lineWidth: 1.6).padding(-2.5)
+                                    Circle().stroke(theme.ink, lineWidth: 1.5).padding(-2.5)
                                 }
                             }
-                            .padding(2)
+                            .padding(1.5)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -119,7 +127,8 @@ private struct HabitsWidgetView: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .containerBackground(for: .widget) { WidgetPaperBackground(theme: theme) }
     }
 
