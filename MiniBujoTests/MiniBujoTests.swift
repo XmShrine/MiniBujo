@@ -526,7 +526,7 @@ final class IOSInstallerTests: XCTestCase {
         )
         XCTAssertTrue(args.contains("-allowProvisioningUpdates"))
         XCTAssertTrue(args.contains("DEVELOPMENT_TEAM=WLA23K8VAC"))
-        XCTAssertTrue(args.contains("PRODUCT_BUNDLE_IDENTIFIER=com.minibujo.wla23k8vac"))
+        XCTAssertTrue(args.contains("APP_BUNDLE_IDENTIFIER=com.minibujo.wla23k8vac"))
         XCTAssertEqual(IOSInstallerCore.sourceArchiveURLs(appVersion: "1.4").count, 2)
     }
 
@@ -535,7 +535,42 @@ final class IOSInstallerTests: XCTestCase {
         let log = "This device has reached the maximum number of installed apps using a free developer profile"
         let msg = IOSInstaller.friendlyError(from: log, fallback: "fallback")
         XCTAssertTrue(msg.contains("3 个自签 App"))
-        XCTAssertTrue(msg.contains("专属 Bundle ID"))
+        XCTAssertTrue(msg.contains("包含 iOS 桌面小组件"))
+
+        let appGroupsLog = "Personal development teams, including \"Alice\", do not support the App Groups capability."
+        let appGroupsMsg = IOSInstaller.friendlyError(from: appGroupsLog, fallback: "fallback")
+        XCTAssertTrue(appGroupsMsg.contains("App Groups"))
+        XCTAssertTrue(appGroupsMsg.contains("包含 iOS 桌面小组件"))
+    }
+
+    func testStripWidgetExtensionRemovesDependencyEmbedAndIOSEntitlements() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("minibujo-widget-strip-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tmp) }
+        let projDir = tmp.appendingPathComponent("MiniBujo.xcodeproj", isDirectory: true)
+        try fm.createDirectory(at: projDir, withIntermediateDirectories: true)
+
+        let sample = """
+        \t\t\tdependencies = (
+        \t\t\t\tB20000000000000000000002 /* PBXTargetDependency */,
+        \t\t\t);
+        \t\t\tfiles = (
+        \t\t\t\tE10000000000000000000001 /* MiniBujoWidget.appex in Embed Foundation Extensions */,
+        \t\t\t);
+        \t\t\t\t"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = Config/MiniBujoIOS.entitlements;
+        \t\t\t\t"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = Config/MiniBujoIOS.entitlements;
+        \t\t\t\t"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/MiniBujo.entitlements;
+        """
+        let pbx = projDir.appendingPathComponent("project.pbxproj")
+        try sample.write(to: pbx, atomically: true, encoding: .utf8)
+
+        try IOSInstallerCore.stripWidgetExtension(in: tmp)
+
+        let updated = try String(contentsOf: pbx, encoding: .utf8)
+        XCTAssertFalse(updated.contains("B20000000000000000000002"))
+        XCTAssertFalse(updated.contains("MiniBujoWidget.appex"))
+        XCTAssertFalse(updated.contains("MiniBujoIOS.entitlements"))
+        XCTAssertTrue(updated.contains("Config/MiniBujo.entitlements"), "macOS entitlements 必须保留")
     }
 
     func testStripMacOnlyPackageDependenciesRemovesSparkleAndResolvedFiles() throws {
@@ -566,3 +601,59 @@ final class IOSInstallerTests: XCTestCase {
     }
 }
 #endif
+
+final class WidgetTests: XCTestCase {
+    @MainActor
+    func testWidgetSnapshotAndPendingOpsReplay() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("minibujo-widget-io-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let today = "2026-12-13"
+        let mon = Dates.mondayOf(today)
+        let wdIdx = Dates.wdIdx(today)
+
+        var doc = Doc()
+        var day = Day()
+        day.main = [Item(id: "t1", t: "task", s: "open", x: "写周报", p: true)]
+        day.times = ["15": "产品评审"]
+        doc.days[today] = day
+        var week = Week()
+        week.habits = [Habit(id: "h1", name: "运动")]
+        doc.weeks[mon] = week
+
+        let store = BujoStore(doc: doc)
+        let snap = WidgetBridge.makeSnapshot(from: store, today: today)
+        XCTAssertTrue(WidgetStoreIO.saveSnapshot(snap, base: tmp))
+        XCTAssertEqual(snap.nextTimedEvent(for: today, nowMinutes: 14 * 60)?.title, "产品评审")
+
+        // 模拟用户在桌面小组件上：勾任务、打卡、选心情
+        _ = WidgetStoreIO.performWidgetOp(.toggleTask(day: today, bucket: "main", itemID: "t1"), base: tmp)
+        _ = WidgetStoreIO.performWidgetOp(.cycleHabit(mon: mon, habitID: "h1", dayIdx: wdIdx), base: tmp)
+        _ = WidgetStoreIO.performWidgetOp(.setMood(day: today, mood: "green"), base: tmp)
+
+        let updatedSnap = try XCTUnwrap(WidgetStoreIO.loadSnapshot(base: tmp))
+        XCTAssertEqual(updatedSnap.day(for: today).main.first?.s, "started")
+        XCTAssertEqual(updatedSnap.habits(for: today).first?.marks[wdIdx], "X")
+        XCTAssertEqual(updatedSnap.day(for: today).mood, "green")
+
+        // 主 App 回到前台回放操作队列
+        let applied = WidgetBridge.applyPendingOps(to: store, base: tmp)
+        XCTAssertTrue(applied)
+        XCTAssertEqual(store.doc.days[today]?.main.first?.s, "started")
+        XCTAssertEqual(store.doc.weeks[mon]?.habits.first?.marks[wdIdx], "X")
+        XCTAssertEqual(store.doc.days[today]?.mood, "green")
+        XCTAssertTrue(WidgetStoreIO.loadPendingOps(base: tmp).isEmpty)
+    }
+
+    func testWidgetDeepLinkParsing() {
+        let dayURL = WidgetDeepLink(tab: "day", date: "2026-12-13").url
+        XCTAssertEqual(WidgetDeepLink.parse(dayURL), WidgetDeepLink(tab: "day", date: "2026-12-13"))
+
+        let habitsURL = WidgetDeepLink(tab: "habits", date: nil).url
+        XCTAssertEqual(WidgetDeepLink.parse(habitsURL), WidgetDeepLink(tab: "habits", date: nil))
+
+        XCTAssertNil(WidgetDeepLink.parse(URL(string: "https://example.com/day/2026-12-13")!))
+    }
+}

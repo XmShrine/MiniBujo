@@ -32,6 +32,7 @@ struct IOSDevice: Identifiable, Equatable {
 enum IOSInstallKeys {
     static let teamID = "iosInstall.teamID"
     static let bundleID = "iosInstall.bundleID"
+    static let includeWidgets = "iosInstall.includeWidgets"
 }
 
 enum IOSInstallerCore {
@@ -134,7 +135,7 @@ enum IOSInstallerCore {
             "-allowProvisioningUpdates",
             "CODE_SIGN_STYLE=Automatic",
             "DEVELOPMENT_TEAM=\(teamID)",
-            "PRODUCT_BUNDLE_IDENTIFIER=\(bundleID)",
+            "APP_BUNDLE_IDENTIFIER=\(bundleID)",
             "build"
         ]
     }
@@ -171,6 +172,24 @@ enum IOSInstallerCore {
             }
         }
     }
+
+    /// 当用户关闭「包含 iOS 桌面小组件」时，从临时源码工程中移除 MiniBujoWidget 扩展与 App Groups 权限，
+    /// 避免免费个人 Apple ID 因不支持 App Groups 或 3-App 名额紧张而导致本体无法安装。
+    static func stripWidgetExtension(in sourceRoot: URL) throws {
+        let pbxURL = sourceRoot.appendingPathComponent("MiniBujo.xcodeproj/project.pbxproj")
+        guard FileManager.default.fileExists(atPath: pbxURL.path) else { return }
+        var text = try String(contentsOf: pbxURL, encoding: .utf8)
+        let linesToDrop = [
+            "\t\t\t\tB20000000000000000000002 /* PBXTargetDependency */,\n",
+            "\t\t\t\tE10000000000000000000001 /* MiniBujoWidget.appex in Embed Foundation Extensions */,\n",
+            "\t\t\t\t\"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]\" = Config/MiniBujoIOS.entitlements;\n",
+            "\t\t\t\t\"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]\" = Config/MiniBujoIOS.entitlements;\n"
+        ]
+        for line in linesToDrop {
+            text = text.replacingOccurrences(of: line, with: "")
+        }
+        try text.write(to: pbxURL, atomically: true, encoding: .utf8)
+    }
 }
 
 // MARK: - 后台执行器
@@ -198,6 +217,9 @@ final class IOSInstaller {
     var bundleID: String {
         didSet { UserDefaults.standard.set(bundleID, forKey: IOSInstallKeys.bundleID) }
     }
+    var includeWidgets: Bool {
+        didSet { UserDefaults.standard.set(includeWidgets, forKey: IOSInstallKeys.includeWidgets) }
+    }
     var logs = ""
 
     @ObservationIgnored private var activeTask: Task<Void, Never>?
@@ -217,6 +239,7 @@ final class IOSInstaller {
     init() {
         teamID = UserDefaults.standard.string(forKey: IOSInstallKeys.teamID) ?? ""
         bundleID = UserDefaults.standard.string(forKey: IOSInstallKeys.bundleID) ?? ""
+        includeWidgets = UserDefaults.standard.bool(forKey: IOSInstallKeys.includeWidgets)
     }
 
     func refreshEnvironment() {
@@ -262,6 +285,7 @@ final class IOSInstaller {
         let targetDeviceName = devices.first(where: { $0.udid == targetUDID })?.name ?? "iPhone"
         let cleanTeam = teamID.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanBundle = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let withWidgets = includeWidgets
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
 
         logs = ""
@@ -270,7 +294,7 @@ final class IOSInstaller {
         activeTask?.cancel()
         activeTask = Task {
             do {
-                let projectDir = try await prepareSource(appVersion: appVersion)
+                let projectDir = try await prepareSource(appVersion: appVersion, includeWidgets: withWidgets)
                 let projectFile = projectDir.appendingPathComponent("MiniBujo.xcodeproj").path
                 let cacheBase = Self.cacheDirectory()
                 let derivedData = cacheBase.appendingPathComponent("DerivedData", isDirectory: true).path
@@ -328,7 +352,7 @@ final class IOSInstaller {
         }
     }
 
-    private func prepareSource(appVersion: String) async throws -> URL {
+    private func prepareSource(appVersion: String, includeWidgets: Bool) async throws -> URL {
         let fm = FileManager.default
         let cache = Self.cacheDirectory()
         let srcRoot = cache.appendingPathComponent("Source", isDirectory: true)
@@ -367,6 +391,9 @@ final class IOSInstaller {
             throw InstallError.message("源码包中未找到 MiniBujo.xcodeproj")
         }
         try IOSInstallerCore.stripMacOnlyPackageDependencies(in: srcRoot)
+        if !includeWidgets {
+            try IOSInstallerCore.stripWidgetExtension(in: srcRoot)
+        }
         return srcRoot
     }
 
@@ -412,8 +439,11 @@ final class IOSInstaller {
         if output.contains("cannot be registered to your development team") || output.contains("is not available") {
             return "Bundle ID 已被占用，请在下方换一个专属的 Bundle ID（例如末尾加几个字母）后重试。"
         }
+        if output.contains("do not support the App Groups capability") {
+            return "免费个人 Apple ID 不支持小组件所需的 App Groups 权限。请关闭下方「包含 iOS 桌面小组件」开关以仅安装本体，或改用付费 Apple Developer 账号。"
+        }
         if output.contains("maximum number of installed apps") {
-            return "免费个人 Apple ID 在同一台 iPhone 上最多同时安装 3 个自签 App。请先删掉手机上的一个自签 App，或将下方「专属 Bundle ID」改成手机上已安装的旧版 Mini Bujo ID 以直接覆盖升级。"
+            return "免费个人 Apple ID 在同一台 iPhone 上最多同时安装 3 个自签 App（含小组件扩展）。请先关闭「包含 iOS 桌面小组件」，或删掉手机上的一个自签 App 后重试。"
         }
         if output.contains("locked") || output.contains("Locked") {
             return "iPhone 当前处于锁屏状态，请先解锁手机并在弹窗点「信任」后重试。"
@@ -582,10 +612,12 @@ struct IOSInstallerView: View {
                     .disabled(installer.isBusy)
                 TextField("专属 Bundle ID（固定后不丢数据）", text: $installer.bundleID)
                     .disabled(installer.isBusy)
+                Toggle("包含 iOS 桌面小组件（需要付费开发者账号）", isOn: $installer.includeWidgets)
+                    .disabled(installer.isBusy)
             } header: {
                 Text("个人签名（只需设置一次，以后更新自动沿用）")
             } footer: {
-                Text("免费个人 Apple ID 只需在 Xcode 里登录过一次。这里的 Team ID 和专属 Bundle ID 会保存在本机，以后每次更新只需点下方一键安装，无需打开 Xcode 手动改签名。")
+                Text("免费个人 Apple ID 只需在 Xcode 里登录过一次。小组件需要 App Groups 权限且会额外占一个签名位；免费账号或名额紧张时保持关闭，只安装本体即可正常使用。")
             }
 
             Section {

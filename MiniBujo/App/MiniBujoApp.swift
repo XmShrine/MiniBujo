@@ -20,13 +20,19 @@ struct MiniBujoApp: App {
         let sync = FileSync()
         let store = BujoStore(doc: sync.loadLocal())
         let reminders = ReminderCenter()
-        store.onChange = { [weak sync, weak reminders] in
+        store.onChange = { [weak sync, weak reminders, weak store] in
             sync?.scheduleSave()
             reminders?.schedule()
+            if let store { WidgetBridge.sync(from: store) }
         }
-        store.onReplace = { [weak reminders] in reminders?.schedule() }
+        store.onReplace = { [weak reminders, weak store] in
+            reminders?.schedule()
+            if let store { WidgetBridge.sync(from: store) }
+        }
         sync.attach(store)
         reminders.attach(store)
+        WidgetBridge.applyPendingOps(to: store)
+        WidgetBridge.sync(from: store)
         _store = State(initialValue: store)
         _sync = State(initialValue: sync)
         _reminders = State(initialValue: reminders)
@@ -50,13 +56,19 @@ struct MiniBujoApp: App {
                     await reminders.requestIfNeeded()
                     reminders.schedule()
                 }
+                .onOpenURL { url in
+                    WidgetBridge.handleDeepLink(url, store: store)
+                }
                 .onChange(of: phase) { _, p in
                     switch p {
                     case .active:
                         store.rollDateIfNeeded()
+                        WidgetBridge.applyPendingOps(to: store)
                         sync.pullIfNewer()
+                        WidgetBridge.sync(from: store)
                         Task { await reminders.refreshAuthorization(); reminders.schedule() }
                     case .background:
+                        WidgetBridge.sync(from: store)
                         sync.flush()
                         Task { await reminders.rescheduleNow() }
                         #if os(iOS)
@@ -84,8 +96,12 @@ struct MiniBujoApp: App {
         #if os(iOS)
         // 后台刷新：别的设备改了 iCloud 里的文件，这台设备也能及时重排提醒
         .backgroundTask(.appRefresh(Self.refreshTaskID)) {
-            await MainActor.run { Self.scheduleAppRefresh() }
+            await MainActor.run {
+                Self.scheduleAppRefresh()
+                WidgetBridge.applyPendingOps(to: store)
+            }
             await sync.pullAndWait()
+            await MainActor.run { WidgetBridge.sync(from: store) }
             await reminders.rescheduleNow()
         }
         #endif

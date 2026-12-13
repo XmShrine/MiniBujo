@@ -91,6 +91,7 @@ struct RootView: View {
             .environment(\.layout, layout)
             .onAppear { store.isWide = layout.wide }
             .onChange(of: layout.wide) { _, w in store.isWide = w }
+            .onChange(of: appearanceID) { _, _ in WidgetBridge.sync(from: store) }
         }
         .background(C.desk.ignoresSafeArea())
         // 用户把系统字体开到最大（无障碍级）时，菜单、日期选择器等系统控件会跟着放大，
