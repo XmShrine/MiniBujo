@@ -104,10 +104,12 @@ struct GridTable<Name: View, Cell: View>: View {
                 ForEach(0..<7, id: \.self) {
                     Text(Dates.WD[$0]).font(.hand(15)).foregroundStyle(C.ink2)
                         .lineLimit(1).minimumScaleFactor(0.55).allowsTightening(true)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(width: cw)
                 }
                 Color.clear.frame(width: 24, height: 1)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.bottom, 2)
             ForEach(Array(rows.enumerated()), id: \.element) { r, id in
                 HStack(spacing: 0) {
