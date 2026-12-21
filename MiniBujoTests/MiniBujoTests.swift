@@ -657,3 +657,40 @@ final class WidgetTests: XCTestCase {
         XCTAssertNil(WidgetDeepLink.parse(URL(string: "https://example.com/day/2026-12-13")!))
     }
 }
+
+final class MigrationUndoTests: XCTestCase {
+    @MainActor func testUndoAcrossDaysAndLists() throws {
+        let store = BujoStore(doc: Doc())
+        let main = ListRef.day("2026-12-31", "main"), light = ListRef.day("2026-12-31", "light")
+        let next = ListRef.day("2027-01-01", "main")
+        let original = Item(s: "started", x: "读书", p: true)
+        let duplicate = Item(x: "读书")
+        store.editList(main) { $0 = [original] }
+        store.addItem(light, "散步")
+        store.migrateAll([main, light])
+        store.editList(next) { $0.append(duplicate) }
+        store.migrateAll([main, light])
+        try XCTUnwrap(store.undoMigration)()
+        XCTAssertEqual(store.items(next), [duplicate])
+        XCTAssertEqual(store.items(main), [original])
+        XCTAssertEqual(store.items(light).first?.state, "open")
+        XCTAssertTrue(store.items(.day("2027-01-01", "light")).isEmpty)
+        XCTAssertNil(store.undoMigration)
+    }
+
+    @MainActor func testEditedCopyAndReplacement() throws {
+        let store = BujoStore(doc: Doc())
+        let ref = ListRef.wk("2026-12-21", "serious"), target = ListRef.wk("2026-12-28", "serious")
+        store.addItem(ref, "读书")
+        store.addItem(ref, "运动")
+        store.migrateAll([ref])
+        store.editList(target) { $0[0].s = "done" }
+        try XCTUnwrap(store.undoMigration)()
+        XCTAssertEqual(store.items(target).map(\.state), ["done"])
+        XCTAssertEqual(store.items(ref).map(\.state), ["migrated", "open"])
+        store.migrate(ref, store.items(ref)[1].id)
+        XCTAssertNotNil(store.undoMigration)
+        store.replace(with: Doc())
+        XCTAssertNil(store.undoMigration)
+    }
+}

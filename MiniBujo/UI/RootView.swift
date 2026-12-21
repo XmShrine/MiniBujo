@@ -143,6 +143,7 @@ struct RootView: View {
         store.confirm = ConfirmRequest(title: "导入 \(url.lastPathComponent)？",
                                        message: "会替换掉现在的全部内容\(sync.isLinked ? "，并同步到 iCloud 文件" : "")。",
                                        button: "替换") {
+            store.clearMigrationUndo()
             store.mutate { $0 = d }
             store.showToast("已导入 \(url.lastPathComponent)")
         }
@@ -189,14 +190,30 @@ struct RootView: View {
             .padding(.bottom, 48)
         }
         .scrollDismissesKeyboard(.interactively)
+        // 标签切换时让新页面从顶部淡入，避免短页沿用长页的滚动偏移。
+        .id(store.view)
+        .transition(.opacity)
     }
 
     @ViewBuilder private var toast: some View {
         if let t = store.toast {
-            Text(t)
+            HStack(spacing: 12) {
+                Text(t)
+                if let undo = store.undoMigration {
+                    Button(action: undo) {
+                        Text("撤销")
+                            .font(.ui(14, .bold))
+                            .fixedSize()
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("撤销迁移")
+                }
+            }
                 .font(.ui(13.5))
                 .foregroundStyle(C.paper)
-                .padding(.horizontal, 16).padding(.vertical, 8)
+                .padding(.horizontal, 16).padding(.vertical, store.undoMigration == nil ? 8 : 2)
                 .background(Capsule().fill(C.ink))
                 .padding(.bottom, 24)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -368,7 +385,7 @@ struct TabStickers: View {
     private func sticker(_ t: Tab) -> some View {
         let on = store.view == t, c = C.tab(t)
         return Button {
-            withAnimation(pageTurnAnimation(reduceMotion: reduceMotion)) { store.go(t) }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { store.go(t) }
         } label: {
             HStack(spacing: 6) {
                 Text(t.cn).font(.ui(14, .bold)).foregroundStyle(on ? .white : C.ink)
@@ -399,17 +416,22 @@ struct TabStickers: View {
 
 // MARK: - spread
 
+extension EnvironmentValues {
+    @Entry var isPageSwiping = false
+}
+
 struct Spread: View {
     @Environment(BujoStore.self) private var store
     @Environment(\.layout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragX: CGFloat = 0
-    @State private var dragLocked: Bool? = nil
+    @GestureState private var dragLocked: Bool?
 
     var body: some View {
         let key = "\(store.view.rawValue)-\(store.view == .cols ? (store.currentCol?.id ?? "") : store.date)"
         ZStack {
             pages(key: key)
+                .environment(\.isPageSwiping, dragLocked == true)
                 .id(key)
                 .transition(.pageTurn(direction: store.navDirection, reduceMotion: reduceMotion))
                 .offset(x: dragX)
@@ -420,6 +442,9 @@ struct Spread: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(C.cover))
         .shadow(color: .black.opacity(0.3), radius: 18, y: 12)
         .simultaneousGesture(swipeGesture)
+        .onChange(of: dragLocked) { _, locked in
+            if locked == nil && dragX != 0 { dragX = 0 }
+        }
     }
 
     @ViewBuilder private func pages(key: String) -> some View {
@@ -448,13 +473,15 @@ struct Spread: View {
 
     private var swipeGesture: some Gesture {
         DragGesture(minimumDistance: 20, coordinateSpace: .local)
-            .onChanged { v in
+            .updating($dragLocked) { v, locked, _ in
                 let tx = v.translation.width, ty = v.translation.height
-                if dragLocked == nil {
-                    guard abs(tx) > 16 || abs(ty) > 16 else { return }
-                    dragLocked = abs(tx) > abs(ty) * 1.5
+                if locked == nil && (abs(tx) > 16 || abs(ty) > 16) {
+                    locked = abs(tx) > abs(ty) * 1.5
                 }
+            }
+            .onChanged { v in
                 guard dragLocked == true else { return }
+                let tx = v.translation.width
                 let dir = tx < 0 ? 1 : -1
                 if store.canNav(dir: dir) {
                     dragX = max(-72, min(72, tx * 0.35))
@@ -463,7 +490,6 @@ struct Spread: View {
                 }
             }
             .onEnded { v in
-                defer { dragLocked = nil }
                 guard dragLocked == true else { return }
                 let tx = v.translation.width
                 let dir = tx < 0 ? 1 : -1

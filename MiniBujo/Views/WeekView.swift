@@ -66,6 +66,7 @@ struct DayBox: View {
 }
 
 struct WeekRight: View {
+    @Environment(\.isPageSwiping) private var isPageSwiping
     @Environment(BujoStore.self) private var store
     @Environment(\.layout) private var layout
 
@@ -81,6 +82,7 @@ struct WeekRight: View {
             Hint("第一栏 **/** = 已开始 · 第二栏 **X** = 完成，**>** = 移到下周（点格子切换）")
             HStack(spacing: 6) {
                 Button("未完成 → 下周") { store.migrateAll([.wk(mon, "serious"), .wk(mon, "light")]) }.buttonStyle(.pill)
+                    .disabled(isPageSwiping)
                 Button("本周打卡页 →") { store.go(.habits) }.buttonStyle(.pill)
             }
             .padding(.top, 6)

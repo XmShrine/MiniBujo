@@ -52,6 +52,7 @@ final class BujoStore {
     var hideBanner: Bool { didSet { defaults.set(hideBanner, forKey: "hideBanner") } }
 
     var toast: String?
+    private(set) var undoMigration: (() -> Void)?
     var confirm: ConfirmRequest?
     /// 每次修改都 +1，外部（存文件、排提醒）据此去抖
     var revision = 0
@@ -86,6 +87,7 @@ final class BujoStore {
 
     /// 从文件载入：不改 updatedAt
     func replace(with d: Doc) {
+        clearMigrationUndo()
         doc = d
         weekTpl = [:]
         revision += 1
@@ -101,12 +103,25 @@ final class BujoStore {
         }
     }
 
-    func showToast(_ msg: String) {
+    func clearMigrationUndo() {
+        if undoMigration != nil {
+            undoMigration = nil
+            toast = nil
+            toastTask?.cancel()
+        }
+    }
+
+    func showToast(_ msg: String, undo: (() -> Void)? = nil) {
+        undoMigration = undo
         toast = msg
         toastTask?.cancel()
+        let duration = undo == nil ? 2.2 : 10.0
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.2))
-            if !Task.isCancelled { self?.toast = nil }
+            try? await Task.sleep(for: .seconds(duration))
+            if !Task.isCancelled {
+                self?.toast = nil
+                self?.undoMigration = nil
+            }
         }
     }
 
@@ -332,13 +347,41 @@ final class BujoStore {
         editList(dest) { $0.append(it) }
     }
 
+    private struct Migration {
+        let source: ListRef
+        let original: Item
+        let target: ListRef
+        let copy: Item
+    }
+
+    private func transfer(_ item: Item, from ref: ListRef, to target: ListRef) -> Migration {
+        var copy = item
+        copy.id = uid(); copy.s = "open"; copy.st = false
+        editList(target) { $0.append(copy) }
+        editItem(ref, item.id) { $0.s = "migrated" }
+        return Migration(source: ref, original: item, target: target, copy: copy)
+    }
+
+    private func offerUndo(_ batch: [Migration], message: String) {
+        showToast(message) { [weak self] in
+            guard let self else { return }
+            var count = 0
+            for move in batch {
+                // 只回滚仍匹配的任务对，保留迁移后的其他编辑和同名任务。
+                guard self.items(move.source).contains(where: {
+                    $0.id == move.original.id && $0.state == "migrated"
+                }), self.items(move.target).contains(move.copy) else { continue }
+                self.deleteItem(move.target, move.copy.id)
+                self.editItem(move.source, move.original.id) { $0.s = move.original.s }
+                count += 1
+            }
+            self.showToast(count == batch.count ? "已撤销迁移" : "已撤销 \(count) 项，其余任务已有变动")
+        }
+    }
+
     func migrate(_ ref: ListRef, _ id: String) {
         guard let tg = ref.migrateTarget, let it = items(ref).first(where: { $0.id == id }) else { return }
-        var copy = it
-        copy.id = uid(); copy.s = "open"; copy.st = false
-        editList(tg.ref) { $0.append(copy) }
-        editItem(ref, id) { $0.s = "migrated" }
-        showToast("已迁移到\(tg.label)")
+        offerUndo([transfer(it, from: ref, to: tg.ref)], message: "已迁移到\(tg.label)")
     }
 
     /// 撤销迁移：如果目标列表里还有对应的未动过条目，一并移除，避免误点 X → > → 空 在目标页留下重复项
@@ -373,18 +416,18 @@ final class BujoStore {
     }
 
     func migrateAll(_ refs: [ListRef]) {
-        var n = 0
+        var batch: [Migration] = []
         for ref in refs {
-            for it in items(ref) where it.isOpenTask {
-                guard let tg = ref.migrateTarget else { continue }
-                var copy = it
-                copy.id = uid(); copy.s = "open"; copy.st = false
-                editList(tg.ref) { $0.append(copy) }
-                editItem(ref, it.id) { $0.s = "migrated" }
-                n += 1
+            guard let tg = ref.migrateTarget else { continue }
+            for item in items(ref) where item.isOpenTask {
+                batch.append(transfer(item, from: ref, to: tg.ref))
             }
         }
-        showToast(n > 0 ? "已迁移 \(n) 项未完成任务" : "没有需要迁移的任务")
+        guard !batch.isEmpty else {
+            if undoMigration == nil { showToast("没有需要迁移的任务") }
+            return
+        }
+        offerUndo(batch, message: "已迁移 \(batch.count) 项未完成任务")
     }
 
     // MARK: - stickers

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DayPage: View {
+    @Environment(\.isPageSwiping) private var isPageSwiping
     @Environment(BujoStore.self) private var store
     @Environment(\.layout) private var layout
     let s: String
@@ -41,6 +42,7 @@ struct DayPage: View {
 
             HStack(spacing: 6) {
                 Button("未完成 → 明天") { store.migrateAll([.day(s, "main"), .day(s, "light")]) }
+                    .disabled(isPageSwiping)
                 Button((o?.showTime ?? false) ? "收起时间轴" : "展开时间轴") {
                     withAnimation(.easeInOut(duration: 0.2)) { store.editDay(s) { $0.showTime.toggle() } }
                 }
