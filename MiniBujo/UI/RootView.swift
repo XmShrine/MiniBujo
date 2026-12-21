@@ -67,6 +67,7 @@ final class FileActions {
 struct RootView: View {
     @Environment(BujoStore.self) private var store
     @Environment(FileSync.self) private var sync
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var files = FileActions()
     // 观察「显示」设置并拼成视图标识：任一项改动都会强制子视图重读字体 / 纸色 / 纸面，
     // 同时 sheet 挂在外层 RootView 上，不会因为内部刷新而关闭设置弹窗。
@@ -169,30 +170,42 @@ struct RootView: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
+    private enum ScrollAnchor { case top }
+
     private var narrowBody: some View {
-        ScrollView {
-            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                Banner()
-                    .padding(.horizontal, 16)
-                Section {
-                    NavBar()
-                        .padding(.horizontal, 16)
-                    Spread()
-                        .padding(.horizontal, 20)
-                } header: {
-                    TabStickers(vertical: false)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity)
-                        .background(C.desk)
+        // 标签与滚动容器常驻。切换时只替换书页，不让两份滚动内容交叉淡出。
+        VStack(spacing: 0) {
+            TabStickers(vertical: false)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Banner()
+                            .padding(.horizontal, 16)
+                        NavBar()
+                            .padding(.horizontal, 16)
+                        Spread()
+                            .padding(.horizontal, 20)
+                            .keyframeAnimator(initialValue: CGFloat.zero, trigger: store.view) { page, distance in
+                                page.offset(y: distance).opacity(1 - Double(distance) / 40)
+                            } keyframes: { _ in
+                                MoveKeyframe(reduceMotion ? CGFloat.zero : 8)
+                                CubicKeyframe(0, duration: 0.22)
+                            }
+                    }
+                    .padding(.bottom, 48)
+                    .id(ScrollAnchor.top)
                 }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: store.view) {
+                    withTransaction(Transaction(animation: nil)) {
+                        proxy.scrollTo(ScrollAnchor.top, anchor: .top)
+                    }
+                }
+                .transaction(value: store.view) { $0.animation = nil }
             }
-            .padding(.bottom, 48)
         }
-        .scrollDismissesKeyboard(.interactively)
-        // 标签切换时让新页面从顶部淡入，避免短页沿用长页的滚动偏移。
-        .id(store.view)
-        .transition(.opacity)
     }
 
     @ViewBuilder private var toast: some View {
@@ -385,7 +398,11 @@ struct TabStickers: View {
     private func sticker(_ t: Tab) -> some View {
         let on = store.view == t, c = C.tab(t)
         return Button {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { store.go(t) }
+            if vertical {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { store.go(t) }
+            } else {
+                store.go(t)
+            }
         } label: {
             HStack(spacing: 6) {
                 Text(t.cn).font(.ui(14, .bold)).foregroundStyle(on ? .white : C.ink)
