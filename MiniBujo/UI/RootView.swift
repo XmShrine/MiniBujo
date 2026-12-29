@@ -437,18 +437,27 @@ extension EnvironmentValues {
     @Entry var isPageSwiping = false
 }
 
+enum PageSwipe {
+    static func direction(_ delta: CGSize, predictedX: CGFloat) -> Int? {
+        let x = delta.width
+        guard abs(x) > abs(delta.height) * 1.5 else { return nil }
+        let flick = abs(x) > 28 && abs(predictedX) > 140 && predictedX.sign == x.sign
+        guard abs(x) > 55 || flick else { return nil }
+        return x < 0 ? 1 : -1
+    }
+}
+
 struct Spread: View {
     @Environment(BujoStore.self) private var store
     @Environment(\.layout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dragX: CGFloat = 0
-    @GestureState private var dragLocked: Bool?
+    @GestureState private var dragX: CGFloat = 0
 
     var body: some View {
         let key = "\(store.view.rawValue)-\(store.view == .cols ? (store.currentCol?.id ?? "") : store.date)"
         ZStack {
             pages(key: key)
-                .environment(\.isPageSwiping, dragLocked == true)
+                .environment(\.isPageSwiping, dragX != 0)
                 .id(key)
                 .transition(.pageTurn(direction: store.navDirection, reduceMotion: reduceMotion))
                 .offset(x: dragX)
@@ -459,9 +468,6 @@ struct Spread: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(C.cover))
         .shadow(color: .black.opacity(0.3), radius: 18, y: 12)
         .simultaneousGesture(swipeGesture)
-        .onChange(of: dragLocked) { _, locked in
-            if locked == nil && dragX != 0 { dragX = 0 }
-        }
     }
 
     @ViewBuilder private func pages(key: String) -> some View {
@@ -489,40 +495,24 @@ struct Spread: View {
     }
 
     private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 20, coordinateSpace: .local)
-            .updating($dragLocked) { v, locked, _ in
-                let tx = v.translation.width, ty = v.translation.height
-                if locked == nil && (abs(tx) > 16 || abs(ty) > 16) {
-                    locked = abs(tx) > abs(ty) * 1.5
-                }
-            }
-            .onChanged { v in
-                guard dragLocked == true else { return }
+        DragGesture(minimumDistance: 20, coordinateSpace: .global)
+            .updating($dragX) { v, offset, _ in
                 let tx = v.translation.width
-                let dir = tx < 0 ? 1 : -1
-                if store.canNav(dir: dir) {
-                    dragX = max(-72, min(72, tx * 0.35))
-                } else {
-                    dragX = max(-20, min(20, tx * 0.12))
-                }
+                guard abs(tx) > abs(v.translation.height) * 1.5 else { offset = 0; return }
+                let canTurn = store.canNav(dir: tx < 0 ? 1 : -1)
+                let limit: CGFloat = canTurn ? 72 : 20
+                offset = max(-limit, min(limit, tx * (canTurn ? 0.35 : 0.12)))
             }
             .onEnded { v in
-                guard dragLocked == true else { return }
-                let tx = v.translation.width
-                let dir = tx < 0 ? 1 : -1
-                let triggered = abs(tx) > 55 || abs(v.predictedEndTranslation.width) > 140
-                if triggered && store.canNav(dir: dir) {
+                // 松手时 GestureState 可能已经归零，翻页仅由手势最终值决定。
+                if let dir = PageSwipe.direction(v.translation, predictedX: v.predictedEndTranslation.width),
+                   store.canNav(dir: dir) {
                     #if os(iOS)
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     #endif
-                    dragX = 0
                     withAnimation(pageTurnAnimation(reduceMotion: reduceMotion)) {
                         store.nav(dir)
-                    }
-                } else {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                        dragX = 0
                     }
                 }
             }

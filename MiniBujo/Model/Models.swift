@@ -134,17 +134,46 @@ struct Score: Codable, Identifiable, Equatable {
     }
 }
 
+struct SleepSegment: Codable, Equatable, Identifiable {
+    var id = uid()
+    var bed = ""
+    var wake = ""
+
+    init(bed: String = "", wake: String = "") {
+        self.bed = bed
+        self.wake = wake
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.v(.id, id)
+        bed = c.v(.bed, "")
+        wake = c.v(.wake, "")
+    }
+}
+
 struct Sleep: Codable, Equatable {
+    // 首段继续使用 bed / wake，segments 只存每天追加的时段。
+    var segments = Array(repeating: [SleepSegment](), count: 7)
     var bed: [String] = Array(repeating: "", count: 7)
     var wake: [String] = Array(repeating: "", count: 7)
     var wt: [String] = Array(repeating: "", count: 7)
     var rhr: [String] = Array(repeating: "", count: 7)
     init() {}
-    enum CodingKeys: String, CodingKey { case bed, wake, wt, rhr }
+    enum CodingKeys: String, CodingKey { case bed, wake, wt, rhr, segments }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         bed = Week.seven(c.v(.bed, [])); wake = Week.seven(c.v(.wake, [])); wt = Week.seven(c.v(.wt, []))
         rhr = Week.seven(c.v(.rhr, []))
+        let extra: [[SleepSegment]?] = c.v(.segments, [])
+        for (i, day) in extra.prefix(7).enumerated() {
+            var seen = Set<String>()
+            for var segment in day ?? [] {
+                if segment.id.isEmpty || seen.contains(segment.id) { segment.id = uid() }
+                seen.insert(segment.id)
+                segments[i].append(segment)
+            }
+        }
     }
 }
 

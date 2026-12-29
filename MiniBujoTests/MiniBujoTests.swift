@@ -694,3 +694,39 @@ final class MigrationUndoTests: XCTestCase {
         XCTAssertNil(store.undoMigration)
     }
 }
+
+final class SwipeAndSleepTests: XCTestCase {
+    func testPageSwipeUsesFinalTranslation() {
+        XCTAssertEqual(PageSwipe.direction(CGSize(width: -160, height: 7), predictedX: -165), 1)
+        XCTAssertEqual(PageSwipe.direction(CGSize(width: 40, height: 5), predictedX: 210), -1)
+        XCTAssertNil(PageSwipe.direction(CGSize(width: 95, height: 170), predictedX: 230))
+        XCTAssertNil(PageSwipe.direction(CGSize(width: -25, height: 2), predictedX: -180))
+        XCTAssertNil(PageSwipe.direction(CGSize(width: -41, height: 2), predictedX: 180))
+    }
+
+    func testSegmentedSleepImportAndTotals() throws {
+        let json = #"{"weeks":{"2026-12-28":{"sleep":{"bed":["23:00"],"wake":["02:00"],"segments":[[{"id":"a","bed":"03:00","wake":"06:30"},{"bed":"06:00","wake":"07:00"},{"bed":"15:00","wake":"15:30"},{"bed":"23:30","wake":"01:00"},{"bed":"08:00"}]]}}}}"#
+        let doc = try XCTUnwrap(Doc.parse(Data(json.utf8)))
+        let sleep = try XCTUnwrap(doc.weeks["2026-12-28"]?.sleep)
+        XCTAssertEqual(sleep.segments.count, 7)
+        XCTAssertEqual(sleep.segments[0].first?.id, "a")
+        let day = SleepModel(sleep).days[0]
+        XCTAssertEqual(day.minutes, 450)
+        XCTAssertEqual(day.ranges, [1380..<1560, 1620..<1860, 2340..<2370])
+        XCTAssertEqual(day.points, [1920])
+        XCTAssertEqual(Doc.parse(doc.serialized())?.weeks["2026-12-28"]?.sleep, sleep)
+        XCTAssertTrue(doc.newWeek("2027-01-04").sleep.segments.allSatisfy(\.isEmpty))
+    }
+
+    func testMidnightAndPartialTimes() {
+        var sleep = Sleep()
+        sleep.bed[0] = "22:00"
+        sleep.wake[0] = "00:00"
+        sleep.segments[0] = [SleepSegment(bed: "00:00", wake: "02:00"),
+                             SleepSegment(bed: "07:00", wake: "07:00"),
+                             SleepSegment(bed: "25:00", wake: "08:00")]
+        XCTAssertEqual(SleepDay(sleep, 0).ranges, [1320..<1560])
+        XCTAssertEqual(SleepDay(sleep, 0).minutes, 240)
+        XCTAssertEqual(SleepDay(sleep, 1).minutes, 0)
+    }
+}

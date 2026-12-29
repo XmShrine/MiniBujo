@@ -62,6 +62,7 @@ struct HabitsLeft: View {
             .padding(.top, 14)
 
             SectionTitle("SLEEP · 睡眠 & 身体记录")
+            Hint("点 ＋ 追加睡眠时段。跨午夜记在起床日，重叠时间只算一次。")
             SleepTable(mon: mon)
             SleepChart(sleep: W.sleep)
         }
@@ -154,6 +155,7 @@ private struct SleepTable: View {
                 ForEach(compact ? ["入睡", "起床"] : ["入睡", "起床", "体重", "静息心率"], id: \.self) {
                     Text($0).font(.ui(12, .medium)).foregroundStyle(C.ink3).frame(maxWidth: .infinity, alignment: .leading)
                 }
+                Color.clear.frame(width: 30, height: 1)
             }
             .padding(.bottom, 2)
             ForEach(0..<7, id: \.self) { i in
@@ -168,8 +170,15 @@ private struct SleepTable: View {
                             weightCell(i)
                             heartRateCell(i)
                         }
+                        Button {
+                            store.editWeek(mon) { $0.sleep.segments[i].append(SleepSegment()) }
+                        } label: {
+                            Image(systemName: "plus.circle").frame(width: 30, height: 32).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).foregroundStyle(C.ink2)
+                        .accessibilityLabel("\(Dates.WD[i]) 添加睡眠时段")
                     }
-                    .frame(minHeight: 28)
+                    extraRows(i, compact: compact)
                     if compact {
                         HStack(spacing: 8) {
                             Color.clear.frame(width: 38, height: 1)
@@ -189,6 +198,50 @@ private struct SleepTable: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(C.line).frame(height: 1) }
             }
         }
+    }
+
+    private func extraRows(_ i: Int, compact: Bool) -> some View {
+        let sleep = store.peekWeek(mon).sleep
+        let parts = sleep.segments[i]
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
+                let title = "\(Dates.WD[i]) 第\(index + 2)段"
+                HStack(spacing: 8) {
+                    Text("第\(index + 2)段").font(.ui(11)).foregroundStyle(C.ink3).frame(width: 38)
+                    TimePickerField(value: segment(i, part.id, \.bed), title: title + " 入睡", fallback: "03:00")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    TimePickerField(value: segment(i, part.id, \.wake), title: title + " 起床", fallback: "07:00")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !compact {
+                        Color.clear.frame(maxWidth: .infinity).frame(height: 1)
+                        Color.clear.frame(maxWidth: .infinity).frame(height: 1)
+                    }
+                    Button {
+                        store.editWeek(mon) { $0.sleep.segments[i].removeAll { $0.id == part.id } }
+                    } label: {
+                        Image(systemName: "minus.circle").frame(width: 30, height: 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(C.ink3)
+                    .accessibilityLabel(title + " 删除时段")
+                }
+            }
+            if !parts.isEmpty {
+                let minutes = SleepDay(sleep, i).minutes
+                Text(minutes > 0 ? "合计 \(minutes / 60) 小时 \(minutes % 60) 分" : "请填写不同的入睡和起床时间")
+                    .font(.ui(12, .medium)).foregroundStyle(C.ink2).padding(.leading, 46)
+            }
+        }
+    }
+
+    private func segment(_ i: Int, _ id: String, _ key: WritableKeyPath<SleepSegment, String>) -> Binding<String> {
+        Binding(get: {
+            store.peekWeek(mon).sleep.segments[i].first { $0.id == id }?[keyPath: key] ?? ""
+        }, set: { value in
+            store.editWeek(mon) { week in
+                guard let j = week.sleep.segments[i].firstIndex(where: { $0.id == id }) else { return }
+                week.sleep.segments[i][j][keyPath: key] = value
+            }
+        })
     }
 
     private func weightCell(_ i: Int) -> some View {

@@ -1,9 +1,55 @@
 import SwiftUI
 
-/// 睡眠：每天一根从入睡到起床的斜线条（像手帐里画的阴影条）；体重单独画在下面一条红色折线。
+/// 同一行按前晚到当日下午排列。按分钟合并相交时段，保留清醒间隔。
+struct SleepDay {
+    var ranges: [Range<Int>] = []
+    var points: [Int] = []
+    var minutes: Int { ranges.reduce(0) { $0 + $1.count } }
+
+    init(_ sleep: Sleep, _ day: Int) {
+        func time(_ text: String) -> Int? {
+            let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]),
+                  (0..<24).contains(h), (0..<60).contains(m) else { return nil }
+            return h * 60 + m
+        }
+        var pieces: [Range<Int>] = []
+        func record(_ bed: String, _ wake: String) {
+            let start = time(bed), end = time(wake)
+            guard let b = start, let w = end, b != w else {
+                if let t = start ?? end { points.append(t < 1080 ? t + 1440 : t) }
+                return
+            }
+            if b < w { pieces.append(b..<w) }
+            else {
+                pieces.append(b..<1440)
+                if w > 0 { pieces.append(0..<w) }
+            }
+        }
+        record(sleep.bed[day], sleep.wake[day])
+        for part in sleep.segments[day] { record(part.bed, part.wake) }
+        for part in pieces.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = ranges.last, last.upperBound >= part.lowerBound {
+                ranges[ranges.count - 1] = last.lowerBound..<max(last.upperBound, part.upperBound)
+            } else { ranges.append(part) }
+        }
+        // 午夜两侧连续的片段合成一条，避免跨日断开。
+        if ranges.count > 1, ranges.first?.lowerBound == 0, ranges.last?.upperBound == 1440 {
+            let first = ranges.removeFirst()
+            let last = ranges.removeLast()
+            ranges.append(last.lowerBound..<(1440 + first.upperBound))
+        }
+        ranges = ranges.map { r in
+            r.lowerBound < 1080 && r.upperBound < 1440
+                ? (r.lowerBound + 1440)..<(r.upperBound + 1440) : r
+        }.sorted { $0.lowerBound < $1.lowerBound }
+    }
+}
+
 /// 坐标和网页版 sleepSVG() 一样按 320 宽算，再整体缩放。
 struct SleepModel {
-    let bed: [Double?], wake: [Double?], wt: [Double?]
+    let days: [SleepDay]
+    let wt: [Double?]
     let tv: [Double], wv: [Double]
     let Wd: Double = 320, L: Double = 38, R: Double = 30
     var slot: Double { (Wd - L - R) / 7 }
@@ -15,23 +61,11 @@ struct SleepModel {
     func x(_ i: Int) -> Double { L + (Double(i) + 0.5) * slot }
 
     init(_ s: Sleep) {
-        func toH(_ v: String) -> Double? {
-            let p = v.split(separator: ":").map { Double($0) }
-            guard let h = p.first ?? nil else { return nil }
-            return h + ((p.count > 1 ? p[1] : 0) ?? 0) / 60
-        }
-        // 以「前一天傍晚 → 第二天中午」为一个睡眠窗口：凌晨的入睡时间、早上的起床时间都 +24
-        let bed = s.bed.map { toH($0).map { $0 < 15 ? $0 + 24 : $0 } }
-        let wake = s.wake.enumerated().map { i, v -> Double? in
-            guard let x = toH(v) else { return nil }
-            let w = x + 24
-            if let b = bed[i], w <= b { return w + 24 }
-            return w
-        }
-        self.bed = bed
-        self.wake = wake
+        days = (0..<7).map { SleepDay(s, $0) }
         wt = s.wt.map { Double($0.trimmingCharacters(in: .whitespaces)) }
-        tv = (bed + wake).compactMap { $0 }
+        tv = days.flatMap { day in
+            (day.points + day.ranges.flatMap { [$0.lowerBound, $0.upperBound] }).map { Double($0) / 60 }
+        }
         wv = wt.compactMap { $0 }
     }
 
@@ -120,13 +154,19 @@ struct SleepChart: View {
             }
             let bw = m.slot * 0.5
             for i in 0..<7 {
-                if let b = m.bed[i], let w = m.wake[i] {
+                let day = m.days[i]
+                for range in day.ranges {
+                    let b = Double(range.lowerBound) / 60, w = Double(range.upperBound) / 60
                     let r = CGRect(x: (m.x(i) - bw / 2) * k, y: y(b) * k, width: bw * k, height: (y(w) - y(b)) * k)
                     hatch(&ctx, r, k: k)
                     ctx.stroke(Path(roundedRect: r, cornerRadius: 1.5 * k), with: .color(C.ink), lineWidth: 1.5 * k)
-                    ctx.draw(Text(SleepModel.fmt(w - b) + "h").font(.system(size: 10 * k, weight: .semibold)).foregroundStyle(C.ink2),
-                             at: P(m.x(i), y(w) + 11 - 3.5), anchor: .center)
-                } else if let v = m.bed[i] ?? m.wake[i] {
+                }
+                if day.minutes > 0 {
+                    ctx.draw(Text(SleepModel.fmt(Double(day.minutes) / 60) + "h").font(.system(size: 10 * k, weight: .semibold)).foregroundStyle(C.ink2),
+                             at: P(m.x(i), T + ih + 8), anchor: .center)
+                }
+                for point in day.points {
+                    let v = Double(point) / 60
                     let c = Path(ellipseIn: CGRect(x: (m.x(i) - 3) * k, y: (y(v) - 3) * k, width: 6 * k, height: 6 * k))
                     ctx.fill(c, with: .color(C.paper))
                     ctx.stroke(c, with: .color(C.ink), lineWidth: 1.6 * k)
